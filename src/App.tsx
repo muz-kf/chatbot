@@ -542,30 +542,46 @@ function App() {
           historyBeforeTurn: currentHistory,
         };
 
-        const appendToken = (token: string) => {
-          accumulatedContent += token;
-          if (inFlightRef.current && inFlightRef.current.chatId === chatId) {
-            inFlightRef.current.assistantMessage.content = accumulatedContent;
-          }
-          ttsQueueRef.current?.pushToken(token);
+        let rafId: number | null = null;
+        const flushMessages = () => {
+          rafId = null;
           if (activeChatIdRef.current === chatId) {
+            const snapshot = accumulatedContent;
             setMessages((current) =>
               current.map((message) =>
                 message.id === assistantMessage.id
-                  ? { ...message, content: accumulatedContent }
+                  ? { ...message, content: snapshot }
                   : message,
               ),
             );
           }
         };
 
-        await chatTurnMutation.mutateAsync({
-          chatId,
-          message: userMessage,
-          signal: controller.signal,
-          onToken: appendToken,
-          aiName: turnAiName,
-        });
+        const appendToken = (token: string) => {
+          accumulatedContent += token;
+          if (inFlightRef.current && inFlightRef.current.chatId === chatId) {
+            inFlightRef.current.assistantMessage.content = accumulatedContent;
+          }
+          ttsQueueRef.current?.pushToken(token);
+          if (activeChatIdRef.current === chatId && rafId === null) {
+            rafId = window.requestAnimationFrame(flushMessages);
+          }
+        };
+
+        try {
+          await chatTurnMutation.mutateAsync({
+            chatId,
+            message: userMessage,
+            signal: controller.signal,
+            onToken: appendToken,
+            aiName: turnAiName,
+          });
+        } finally {
+          if (rafId !== null) {
+            window.cancelAnimationFrame(rafId);
+            flushMessages();
+          }
+        }
 
         await queryClient.invalidateQueries({ queryKey: queryKeys.chats });
         await queryClient.invalidateQueries({ queryKey: queryKeys.chat(chatId) });
@@ -952,21 +968,23 @@ function App() {
         <div className="cosmic-glow cosmic-glow-violet" />
         <div className="cosmic-glow cosmic-glow-blue" />
       </div>
-      <ChatSidebar
-        open={sidebarOpen}
-        chats={chats}
-        activeChatId={activeChatId}
-        user={user ?? { email: "", name: "" }}
-        sendOnVoiceEnd={sendOnVoiceEnd}
-        onSendOnVoiceEndChange={handleSendOnVoiceEndChange}
-        onClose={() => setSidebarOpen(false)}
-        onNewChat={newChat}
-        onSelectChat={(chatId) => void openChat(chatId)}
-        onSignOut={() => void signOut()}
-        onToggleSettings={() => setSettingsOpen(true)}
-        onOpenVoiceMode={handleOpenVoiceMode}
-      />
-      <main className="chat-workspace">
+      {authState === "authenticated" && (
+        <>
+          <ChatSidebar
+            open={sidebarOpen}
+            chats={chats}
+            activeChatId={activeChatId}
+            user={user ?? { email: "", name: "" }}
+            sendOnVoiceEnd={sendOnVoiceEnd}
+            onSendOnVoiceEndChange={handleSendOnVoiceEndChange}
+            onClose={() => setSidebarOpen(false)}
+            onNewChat={newChat}
+            onSelectChat={(chatId) => void openChat(chatId)}
+            onSignOut={() => void signOut()}
+            onToggleSettings={() => setSettingsOpen(true)}
+            onOpenVoiceMode={handleOpenVoiceMode}
+          />
+          <main className="chat-workspace">
         <ChatHeader
           sidebarOpen={sidebarOpen}
           aiName={activeAiName}
@@ -1039,6 +1057,8 @@ function App() {
           aiName={activeAiName}
         />
       </main>
+        </>
+      )}
       {currentPath === "/voice" && authState === "authenticated" && (
         <VoiceModeView
           chatId={activeChatId}
@@ -1066,28 +1086,30 @@ function App() {
           }}
         />
       )}
-      <SettingsDialog
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        theme={theme}
-        onThemeChange={changeTheme}
-        font={font}
-        onFontChange={changeFont}
-        provider={provider}
-        onProviderChange={handleProviderChange}
-        defaultAiName={defaultAiName}
-        onDefaultAiNameChange={handleDefaultAiNameChange}
-        sendOnVoiceEnd={sendOnVoiceEnd}
-        onSendOnVoiceEndChange={handleSendOnVoiceEndChange}
-        autoListenOnResponse={autoListenOnResponse}
-        onAutoListenOnResponseChange={handleAutoListenOnResponseChange}
-        voiceSettings={voiceSettings}
-        onVoiceSettingsChange={handleVoiceSettingsChange}
-        user={user}
-        onSignOut={() => void signOut()}
-      />
+      {authState === "authenticated" && (
+        <SettingsDialog
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          theme={theme}
+          onThemeChange={changeTheme}
+          font={font}
+          onFontChange={changeFont}
+          provider={provider}
+          onProviderChange={handleProviderChange}
+          defaultAiName={defaultAiName}
+          onDefaultAiNameChange={handleDefaultAiNameChange}
+          sendOnVoiceEnd={sendOnVoiceEnd}
+          onSendOnVoiceEndChange={handleSendOnVoiceEndChange}
+          autoListenOnResponse={autoListenOnResponse}
+          onAutoListenOnResponseChange={handleAutoListenOnResponseChange}
+          voiceSettings={voiceSettings}
+          onVoiceSettingsChange={handleVoiceSettingsChange}
+          user={user}
+          onSignOut={() => void signOut()}
+        />
+      )}
       <AnimatePresence>
-        {isBooting && authState === "authenticated" && (
+        {(authState === "loading" || (isBooting && authState === "authenticated")) && (
           <BootloaderScreen
             theme={theme}
             aiName={activeAiName}

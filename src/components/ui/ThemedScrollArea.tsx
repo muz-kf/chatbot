@@ -31,9 +31,12 @@ export const ThemedScrollArea = forwardRef<HTMLDivElement, ThemedScrollAreaProps
     const containerRef = useRef<HTMLDivElement>(null);
     const viewportRef = useRef<HTMLDivElement>(null);
     const trackRef = useRef<HTMLDivElement>(null);
+    const thumbRef = useRef<HTMLDivElement>(null);
 
-    const [thumbHeight, setThumbHeight] = useState(0);
-    const [thumbTop, setThumbTop] = useState(0);
+    const thumbHeightRef = useRef(0);
+    const isScrollableRef = useRef(false);
+    const isScrollingRef = useRef(false);
+    const rafIdRef = useRef<number | null>(null);
     const [isScrollable, setIsScrollable] = useState(false);
     const [isHovered, setIsHovered] = useState(false);
     const [isScrolling, setIsScrolling] = useState(false);
@@ -51,10 +54,16 @@ export const ThemedScrollArea = forwardRef<HTMLDivElement, ThemedScrollAreaProps
 
       const { clientHeight, scrollHeight, scrollTop } = viewport;
       const canScroll = scrollHeight > clientHeight + 2;
-      setIsScrollable(canScroll);
+      if (isScrollableRef.current !== canScroll) {
+        isScrollableRef.current = canScroll;
+        setIsScrollable(canScroll);
+      }
 
       if (!canScroll) {
-        setThumbHeight(0);
+        thumbHeightRef.current = 0;
+        if (thumbRef.current) {
+          thumbRef.current.style.height = "0px";
+        }
         return;
       }
 
@@ -63,7 +72,7 @@ export const ThemedScrollArea = forwardRef<HTMLDivElement, ThemedScrollAreaProps
         24,
         Math.round((clientHeight / scrollHeight) * trackHeight),
       );
-      setThumbHeight(calculatedThumbHeight);
+      thumbHeightRef.current = calculatedThumbHeight;
 
       const maxScrollTop = scrollHeight - clientHeight;
       const maxThumbTop = trackHeight - calculatedThumbHeight;
@@ -72,17 +81,32 @@ export const ThemedScrollArea = forwardRef<HTMLDivElement, ThemedScrollAreaProps
           ? Math.round((scrollTop / maxScrollTop) * maxThumbTop) + 4
           : 4;
 
-      setThumbTop(calculatedThumbTop);
+      if (thumbRef.current) {
+        thumbRef.current.style.height = `${calculatedThumbHeight}px`;
+        thumbRef.current.style.transform = `translateY(${calculatedThumbTop}px)`;
+      }
     }, []);
 
+    const scheduleThumbUpdate = useCallback(() => {
+      if (rafIdRef.current !== null) return;
+      rafIdRef.current = window.requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        updateThumb();
+      });
+    }, [updateThumb]);
+
     const handleScroll = useCallback(() => {
-      updateThumb();
-      setIsScrolling(true);
+      scheduleThumbUpdate();
+      if (!isScrollingRef.current) {
+        isScrollingRef.current = true;
+        setIsScrolling(true);
+      }
       if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
       scrollTimeoutRef.current = setTimeout(() => {
+        isScrollingRef.current = false;
         setIsScrolling(false);
       }, 900);
-    }, [updateThumb]);
+    }, [scheduleThumbUpdate]);
 
     useEffect(() => {
       const viewport = viewportRef.current;
@@ -91,21 +115,22 @@ export const ThemedScrollArea = forwardRef<HTMLDivElement, ThemedScrollAreaProps
       updateThumb();
 
       const observer = new ResizeObserver(() => {
-        updateThumb();
+        scheduleThumbUpdate();
       });
       observer.observe(viewport);
 
       const mutationObserver = new MutationObserver(() => {
-        updateThumb();
+        scheduleThumbUpdate();
       });
       mutationObserver.observe(viewport, { childList: true, subtree: true });
 
       return () => {
         observer.disconnect();
         mutationObserver.disconnect();
+        if (rafIdRef.current !== null) window.cancelAnimationFrame(rafIdRef.current);
         if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
       };
-    }, [updateThumb]);
+    }, [updateThumb, scheduleThumbUpdate]);
 
     const handleThumbPointerDown = (e: React.PointerEvent) => {
       e.preventDefault();
@@ -122,7 +147,7 @@ export const ThemedScrollArea = forwardRef<HTMLDivElement, ThemedScrollAreaProps
       const deltaY = e.clientY - dragStartYRef.current;
       const viewport = viewportRef.current;
       const trackHeight = viewport.clientHeight - 8;
-      const maxThumbTop = trackHeight - thumbHeight;
+      const maxThumbTop = trackHeight - thumbHeightRef.current;
       const maxScrollTop = viewport.scrollHeight - viewport.clientHeight;
 
       if (maxThumbTop > 0) {
@@ -182,13 +207,10 @@ export const ThemedScrollArea = forwardRef<HTMLDivElement, ThemedScrollAreaProps
             onClick={handleTrackClick}
           >
             <div
+              ref={thumbRef}
               className={`themed-scroll-thumb ${thumbClassName} ${
                 isDragging ? "is-dragging" : ""
               }`}
-              style={{
-                height: `${thumbHeight}px`,
-                transform: `translateY(${thumbTop}px)`,
-              }}
               onPointerDown={handleThumbPointerDown}
               onPointerMove={handleThumbPointerMove}
               onPointerUp={handleThumbPointerUp}

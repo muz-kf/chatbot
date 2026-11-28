@@ -2195,6 +2195,42 @@ button {
     margin-top: 7px;
     font-size: 8px;
   }
+
+  /* Mobile performance optimizations: reduce heavy GPU blur & improve touch/scroll responsiveness */
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  .conversation-viewport {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+
+  .cosmic-glow {
+    filter: blur(42px) !important;
+  }
+
+  .sidebar-scrim {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .sidebar-glass {
+    backdrop-filter: blur(10px) !important;
+    -webkit-backdrop-filter: blur(10px) !important;
+  }
+
+  .chat-header,
+  .composer-glass,
+  .user-bubble,
+  .assistant-content {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }
 
 @media (max-width: 380px) {
@@ -7702,6 +7738,8 @@ button {
 }
 
 .setting-toggle-text {
+  flex: 1;
+  min-width: 0;
   cursor: pointer;
   display: flex;
   flex-direction: column;
