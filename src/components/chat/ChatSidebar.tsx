@@ -5,6 +5,7 @@ import {
   MessageSquare,
   Palette,
   PanelLeftClose,
+  Phone,
   Plus,
   Radio,
   Settings2,
@@ -32,6 +33,7 @@ type ChatSidebarProps = {
   onSignOut: () => void;
   onToggleSettings: () => void;
   onOpenVoiceMode?: () => void;
+  onOpenCallMode?: () => void;
   [key: string]: any;
 };
 
@@ -48,6 +50,7 @@ export function ChatSidebar({
   onSignOut,
   onToggleSettings,
   onOpenVoiceMode,
+  onOpenCallMode,
 }: ChatSidebarProps) {
   const sidebarRef = useRef<HTMLElement>(null);
 
@@ -100,6 +103,18 @@ export function ChatSidebar({
           >
             <Radio size={15} className="voice-launch-icon" />
             <span>Launch Voice Mode</span>
+          </Button>
+        )}
+
+        {onOpenCallMode && (
+          <Button
+            variant="outline"
+            className="new-chat-button call-mode-launch-btn"
+            onClick={onOpenCallMode}
+            title="Call AI (Live human-like voice call)"
+          >
+            <Phone size={15} className="call-launch-icon" />
+            <span>Call AI</span>
           </Button>
         )}
 

@@ -15,6 +15,7 @@ export interface UseVoiceAssistantOptions {
   voiceSettings: VoiceSettings;
   userLocation?: UserLocation | null;
   soundEffectsEnabled?: boolean;
+  mode?: "voice" | "call";
   onTurnComplete?: (userMsg: Message, assistantMsg: Message, chatId: string) => void;
   onCreateChat?: (firstMessage: string) => Promise<string>;
 }
@@ -26,6 +27,7 @@ export function useVoiceAssistant({
   voiceSettings,
   userLocation,
   soundEffectsEnabled = true,
+  mode = "voice",
   onTurnComplete,
   onCreateChat,
 }: UseVoiceAssistantOptions) {
@@ -161,7 +163,8 @@ export function useVoiceAssistant({
 
       try {
         const clientTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-        const response = await fetch(`/api/chats/${targetChatId}/turns`, {
+        const endpoint = mode === "call" ? "call-turns" : "turns";
+        const response = await fetch(`/api/chats/${targetChatId}/${endpoint}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

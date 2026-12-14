@@ -1424,7 +1424,9 @@
    VOICE BUTTON THEME MATCHING (HEADER, SIDEBAR & UI)
    ========================================================================== */
 .header-voice-mode-btn,
-.voice-mode-launch-btn {
+.header-call-mode-btn,
+.voice-mode-launch-btn,
+.call-mode-launch-btn {
   display: inline-flex !important;
   align-items: center;
   gap: 6px;
@@ -1461,20 +1463,47 @@
   filter: brightness(1.2);
 }
 
-.voice-mode-launch-btn {
+.voice-mode-launch-btn,
+.call-mode-launch-btn {
   margin-top: 6px !important;
 }
 
 .header-voice-mode-btn:hover,
-.voice-mode-launch-btn:hover {
+.header-call-mode-btn:hover,
+.voice-mode-launch-btn:hover,
+.call-mode-launch-btn:hover {
   transform: translateY(-1px);
   filter: brightness(1.2);
 }
 
 .header-voice-icon,
-.voice-launch-icon {
+.voice-launch-icon,
+.header-call-icon,
+.call-launch-icon {
   color: var(--voice-btn-accent, #00f0ff) !important;
   animation: pulseBeacon 1.5s infinite alternate;
+}
+
+@media (max-width: 767px) {
+  .sidebar-toggle {
+    display: none !important;
+  }
+
+  .header-voice-mode-btn {
+    display: none !important;
+  }
+
+  .header-call-mode-btn {
+    width: 32px;
+    height: 30px;
+    padding: 0 !important;
+    border-radius: 9px !important;
+    justify-content: center;
+  }
+
+  .header-call-label {
+    display: none;
+  }
 }
 
 /* Theme variable overrides for buttons across all 12 themes */

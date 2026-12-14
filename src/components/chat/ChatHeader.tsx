@@ -1,4 +1,4 @@
-import { ArrowDown, Palette, PanelLeftClose, PanelLeftOpen, Radio } from "lucide-react";
+import { ArrowDown, Palette, PanelLeftClose, PanelLeftOpen, Phone, Radio, Settings } from "lucide-react";
 import { Button } from "../ui/button";
 import { DazzMark } from "./DazzMark";
 import type { AiProvider } from "../../types/chat";
@@ -10,6 +10,7 @@ type ChatHeaderProps = {
   onToggleSidebar: () => void;
   onScrollLatest: () => void;
   onOpenVoiceMode?: () => void;
+  onOpenCallMode?: () => void;
   onOpenSettings?: () => void;
 };
 
@@ -20,6 +21,7 @@ export function ChatHeader({
   onToggleSidebar,
   onScrollLatest,
   onOpenVoiceMode,
+  onOpenCallMode,
   onOpenSettings,
 }: ChatHeaderProps) {
   return (
@@ -58,7 +60,20 @@ export function ChatHeader({
             title="Settings & Themes"
             onClick={onOpenSettings}
           >
-            <Palette size={18} />
+            <Palette size={18} className="desktop-only" />
+            <Settings size={18} className="mobile-only" />
+          </Button>
+        )}
+        {onOpenCallMode && (
+          <Button
+            variant="outline"
+            className="header-call-mode-btn"
+            aria-label="Call AI"
+            title="Call AI (Live human-like voice call)"
+            onClick={onOpenCallMode}
+          >
+            <Phone size={14} className="header-call-icon" />
+            <span className="header-call-label">Call AI</span>
           </Button>
         )}
         {onOpenVoiceMode && (
