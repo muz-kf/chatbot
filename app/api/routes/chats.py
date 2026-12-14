@@ -86,14 +86,15 @@ def get_chat(
     }
 
 
-@router.post("/{chat_id}/turns")
-async def create_turn(
+def _run_chat_turn(
     chat_id: str,
     data: ChatTurnRequest,
     request: Request,
-    email: str = Depends(get_current_user_email),
-    db: Session = Depends(get_db),
-):
+    email: str,
+    db: Session,
+    mode: str = "chat",
+) -> StreamingResponse:
+    """Validate, persist user turn, and stream AI response for chat or call mode."""
     if str(data.chatId) != chat_id:
         raise HTTPException(status_code=400, detail="Invalid chat message.")
 
@@ -129,11 +130,6 @@ async def create_turn(
         ChatMessage.model_validate(message) for message in history[-41:-1]
     ]
     current_messages.append(user_message)
-    uses_attachments = any(
-        attachment.data or attachment.frames
-        for message in current_messages
-        for attachment in message.attachments
-    )
     return StreamingResponse(
         chat_service.stream_chat_turn(
             request=request,
@@ -145,6 +141,7 @@ async def create_turn(
             client_location=data.clientLocation,
             provider=provider,
             ai_name=data.aiName,
+            mode="call" if mode == "call" else "chat",
         ),
         media_type="application/x-ndjson",
         headers={
@@ -152,3 +149,25 @@ async def create_turn(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/{chat_id}/turns")
+async def create_turn(
+    chat_id: str,
+    data: ChatTurnRequest,
+    request: Request,
+    email: str = Depends(get_current_user_email),
+    db: Session = Depends(get_db),
+):
+    return _run_chat_turn(chat_id, data, request, email, db, mode="chat")
+
+
+@router.post("/{chat_id}/call-turns")
+async def create_call_turn(
+    chat_id: str,
+    data: ChatTurnRequest,
+    request: Request,
+    email: str = Depends(get_current_user_email),
+    db: Session = Depends(get_db),
+):
+    return _run_chat_turn(chat_id, data, request, email, db, mode="call")

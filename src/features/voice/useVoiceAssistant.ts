@@ -7,6 +7,7 @@ import type { AiProvider, Message, UserLocation } from "../../types/chat";
 import { playListenChime, playTurnReadyChime } from "./audioChime";
 
 export type VoiceAssistantStatus = "idle" | "listening" | "thinking" | "speaking";
+export type MicPermissionState = "prompt" | "granted" | "denied" | "unavailable";
 
 export interface UseVoiceAssistantOptions {
   chatId: string | null;
@@ -15,6 +16,7 @@ export interface UseVoiceAssistantOptions {
   voiceSettings: VoiceSettings;
   userLocation?: UserLocation | null;
   soundEffectsEnabled?: boolean;
+  mode?: "voice" | "call";
   onTurnComplete?: (userMsg: Message, assistantMsg: Message, chatId: string) => void;
   onCreateChat?: (firstMessage: string) => Promise<string>;
 }
@@ -26,6 +28,7 @@ export function useVoiceAssistant({
   voiceSettings,
   userLocation,
   soundEffectsEnabled = true,
+  mode = "voice",
   onTurnComplete,
   onCreateChat,
 }: UseVoiceAssistantOptions) {
@@ -36,24 +39,160 @@ export function useVoiceAssistant({
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [audioBands, setAudioBands] = useState<number[]>([]);
+  const [voiceTone, setVoiceTone] = useState(0.5);
+  const [micPermission, setMicPermission] = useState<MicPermissionState>("prompt");
 
   const recognitionRef = useRef<ReturnType<typeof createSpeechRecognition> | null>(null);
   const ttsQueueRef = useRef<StreamingTTSQueue | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioSimTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const accumulatedSpeechRef = useRef("");
   const hasSpokenRef = useRef(false);
   const inFlightRef = useRef(false);
+  const unmountedRef = useRef(false);
   const lastPromptRef = useRef("");
   const errorRef = useRef("");
   errorRef.current = error;
   const activeChatIdRef = useRef<string | null>(chatId);
   activeChatIdRef.current = chatId;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const micMeterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const statusRef = useRef<VoiceAssistantStatus>(status);
   statusRef.current = status;
+
+  const stopMicMeter = useCallback(() => {
+    if (micMeterTimerRef.current) {
+      clearInterval(micMeterTimerRef.current);
+      micMeterTimerRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setAudioBands([]);
+    setVoiceTone(0.5);
+  }, []);
+
+  const ensureMicMeter = useCallback(async () => {
+    if (mode !== "call" || micStreamRef.current) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicPermission("unavailable");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      if (unmountedRef.current || mutedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      setMicPermission("granted");
+      micStreamRef.current = stream;
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      if (ctx.state === "suspended") {
+        await ctx.resume().catch(() => {});
+      }
+      const resumeOnGesture = () => {
+        if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+          void audioCtxRef.current.resume().catch(() => {});
+        }
+        window.removeEventListener("pointerdown", resumeOnGesture);
+        window.removeEventListener("keydown", resumeOnGesture);
+      };
+      if (ctx.state === "suspended") {
+        window.addEventListener("pointerdown", resumeOnGesture, { once: true });
+        window.addEventListener("keydown", resumeOnGesture, { once: true });
+      }
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.65;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const sampleRate = ctx.sampleRate || 48000;
+      const binHz = sampleRate / analyser.fftSize;
+      // Human voice fundamental + harmonics band (~85Hz to ~3800Hz)
+      const minBin = Math.max(1, Math.floor(85 / binHz));
+      const maxBin = Math.min(data.length - 1, Math.ceil(3800 / binHz));
+      const bandCount = 16;
+
+      micMeterTimerRef.current = setInterval(() => {
+        if (unmountedRef.current || mutedRef.current || statusRef.current === "speaking") return;
+        if (ctx.state === "suspended") {
+          void ctx.resume().catch(() => {});
+          return;
+        }
+        analyser.getByteFrequencyData(data);
+
+        let speechSumSq = 0;
+        let speechSum = 0;
+        let weightedBinSum = 0;
+        let totalSum = 0;
+        for (let i = 0; i < data.length; i++) {
+          totalSum += data[i];
+        }
+        const speechLen = Math.max(1, maxBin - minBin + 1);
+        for (let i = minBin; i <= maxBin; i++) {
+          const norm = data[i] / 255;
+          speechSum += norm;
+          speechSumSq += norm * norm;
+          weightedBinSum += norm * ((i - minBin) / speechLen);
+        }
+
+        // Power (RMS) + Integrity (speech-band energy ratio above noise floor)
+        const rms = Math.sqrt(speechSumSq / speechLen);
+        const speechRatio = totalSum > 0 ? (speechSum * 255) / totalSum : 0;
+        const integrity = Math.min(1, Math.max(0.25, speechRatio * 1.15));
+        const gatedPower = rms < 0.03 ? 0.04 : Math.min(1, rms * 2.6 * integrity);
+
+        // Spectral centroid (tone/pitch brightness 0..1)
+        const tone = speechSum > 0.05 ? Math.min(1, Math.max(0, weightedBinSum / speechSum)) : 0.5;
+
+        // Downsample speech bins into 16 reactive bands
+        const bands: number[] = [];
+        const step = Math.max(1, Math.floor(speechLen / bandCount));
+        for (let b = 0; b < bandCount; b++) {
+          let bandPeak = 0;
+          const start = minBin + b * step;
+          const end = Math.min(maxBin, start + step - 1);
+          for (let j = start; j <= end; j++) {
+            const v = data[j] / 255;
+            if (v > bandPeak) bandPeak = v;
+          }
+          bands.push(Math.min(1, bandPeak * 1.35 * integrity));
+        }
+
+        setAudioLevel(gatedPower);
+        setVoiceTone(tone);
+        setAudioBands(bands);
+      }, 50);
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : "";
+      if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+        setMicPermission("denied");
+        setError("Microphone access was denied. Please allow microphone permission and try again.");
+      } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
+        setMicPermission("unavailable");
+        setError("No microphone was detected on this device.");
+      }
+    }
+  }, [mode]);
 
   // Audio level oscillation helper for reactive visualizer
   const startAudioSimulation = useCallback((intensity = 0.8) => {
@@ -86,19 +225,27 @@ export function useVoiceAssistant({
       setError("");
       setLastAssistantReply("");
 
-      // Stop speech recognition while AI is thinking/speaking
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
+      if (mode !== "call") {
+        // Stop speech recognition while AI is thinking/speaking in standard voice mode
+        try {
+          recognitionRef.current?.stop();
+        } catch {
+          // ignore
+        }
+        recognitionRef.current = null;
+      } else {
+        // In call mode, keep recognition running for live barge-in, resetting current utterance buffer
+        accumulatedSpeechRef.current = "";
+        hasSpokenRef.current = false;
       }
-      recognitionRef.current = null;
 
       let targetChatId = activeChatIdRef.current;
       if (!targetChatId && onCreateChat) {
         try {
           targetChatId = await onCreateChat(prompt.slice(0, 100));
+          activeChatIdRef.current = targetChatId;
         } catch (chatCreateErr) {
+          if (unmountedRef.current) return;
           setError(
             chatCreateErr instanceof Error
               ? chatCreateErr.message
@@ -111,6 +258,12 @@ export function useVoiceAssistant({
         }
       }
 
+      if (unmountedRef.current || mutedRef.current) {
+        inFlightRef.current = false;
+        stopAudioSimulation();
+        return;
+      }
+
       if (!targetChatId) {
         setError("Conversation ID not available.");
         setStatus("idle");
@@ -119,6 +272,7 @@ export function useVoiceAssistant({
         return;
       }
 
+      abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
@@ -161,7 +315,8 @@ export function useVoiceAssistant({
 
       try {
         const clientTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-        const response = await fetch(`/api/chats/${targetChatId}/turns`, {
+        const endpoint = mode === "call" ? "call-turns" : "turns";
+        const response = await fetch(`/api/chats/${targetChatId}/${endpoint}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -235,11 +390,27 @@ export function useVoiceAssistant({
           if (controller.signal.aborted) return;
           inFlightRef.current = false;
           stopAudioSimulation();
-          setStatus("idle");
           setTranscript("");
           setInterimTranscript("");
 
-          if (!muted) {
+          if (mode === "call") {
+            if (!mutedRef.current) {
+              setStatus("listening");
+              if (!recognitionRef.current) {
+                setTimeout(() => {
+                  if (!controller.signal.aborted && !mutedRef.current && !inFlightRef.current) {
+                    startListening();
+                  }
+                }, 150);
+              }
+            } else {
+              setStatus("idle");
+            }
+            return;
+          }
+
+          setStatus("idle");
+          if (!mutedRef.current) {
             setTimeout(() => {
               if (!controller.signal.aborted) {
                 if (soundEffectsEnabled) playTurnReadyChime();
@@ -265,12 +436,13 @@ export function useVoiceAssistant({
         }
       }
     },
-    [aiName, muted, onCreateChat, onTurnComplete, provider, soundEffectsEnabled, userLocation, voiceSettings, startAudioSimulation, stopAudioSimulation],
+    [aiName, mode, onCreateChat, onTurnComplete, provider, soundEffectsEnabled, userLocation, voiceSettings, startAudioSimulation, stopAudioSimulation],
   );
 
   // Start Speech Recognition
   const startListening = useCallback((force = false) => {
-    if (muted || inFlightRef.current) return;
+    if (mutedRef.current) return;
+    if (mode !== "call" && inFlightRef.current) return;
     if (errorRef.current && !force) return;
 
     if (silenceTimerRef.current) {
@@ -291,15 +463,33 @@ export function useVoiceAssistant({
     setError("");
     errorRef.current = "";
     setStatus("listening");
-    startAudioSimulation(0.65);
+    if (mode === "call") {
+      void ensureMicMeter();
+    } else {
+      startAudioSimulation(0.65);
+    }
 
-    if (soundEffectsEnabled) {
+    if (soundEffectsEnabled && mode !== "call") {
       playListenChime();
     }
 
     try {
       const recognition = createSpeechRecognition(
         (finalChunk, interimChunk) => {
+          // Live barge-in in call mode: if user speaks while AI is thinking/speaking, interrupt immediately
+          if (
+            mode === "call" &&
+            inFlightRef.current &&
+            (finalChunk.trim().length >= 2 || interimChunk.trim().length >= 2)
+          ) {
+            abortControllerRef.current?.abort();
+            abortControllerRef.current = null;
+            ttsQueueRef.current?.stop();
+            inFlightRef.current = false;
+            stopAudioSimulation();
+            setStatus("listening");
+          }
+
           if (finalChunk) {
             hasSpokenRef.current = true;
             accumulatedSpeechRef.current = accumulatedSpeechRef.current
@@ -313,14 +503,29 @@ export function useVoiceAssistant({
           }
           setInterimTranscript(interimChunk);
 
+          // Fallback reactive pulse if WebAudio is suspended or hardware mic is locked by SpeechRecognition
+          if (
+            mode === "call" &&
+            (finalChunk || interimChunk) &&
+            (!audioCtxRef.current || audioCtxRef.current.state !== "running")
+          ) {
+            const level = Math.min(1, 0.45 + Math.random() * 0.45);
+            setAudioLevel(level);
+            setVoiceTone(0.4 + Math.random() * 0.35);
+            setAudioBands(
+              Array.from({ length: 16 }, () => Math.min(1, 0.25 + Math.random() * 0.7)),
+            );
+          }
+
           // Reset silence timer on incoming words
           if (silenceTimerRef.current) {
             clearTimeout(silenceTimerRef.current);
             silenceTimerRef.current = null;
           }
 
-          // Trigger dispatch after 1.4s of user silence
+          // Trigger dispatch after user pause (750ms in call mode, 1400ms in voice mode)
           if (hasSpokenRef.current) {
+            const silenceMs = mode === "call" ? 750 : 1400;
             silenceTimerRef.current = setTimeout(() => {
               const fullText = [
                 accumulatedSpeechRef.current.trim(),
@@ -332,10 +537,13 @@ export function useVoiceAssistant({
               if (fullText) {
                 void sendSpeechToAi(fullText);
               }
-            }, 1400);
+            }, silenceMs);
           }
         },
         (errMsg) => {
+          if (/denied|not-allowed|permission/i.test(errMsg)) {
+            setMicPermission("denied");
+          }
           setError(errMsg);
           setStatus("idle");
           stopAudioSimulation();
@@ -346,7 +554,18 @@ export function useVoiceAssistant({
             const fullText = accumulatedSpeechRef.current.trim();
             if (fullText) {
               void sendSpeechToAi(fullText);
+              return;
             }
+          }
+          if (mode === "call" && !unmountedRef.current && !mutedRef.current && !errorRef.current) {
+            // Keep always-listening alive in call mode if browser recognition timed out
+            recognitionRef.current = null;
+            if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+            restartTimerRef.current = setTimeout(() => {
+              if (!unmountedRef.current && !mutedRef.current && !errorRef.current && !recognitionRef.current) {
+                startListening();
+              }
+            }, 200);
           } else if (!inFlightRef.current && statusRef.current === "listening") {
             // Natural silence: keep ready
             stopAudioSimulation();
@@ -366,7 +585,7 @@ export function useVoiceAssistant({
       setStatus("idle");
       stopAudioSimulation();
     }
-  }, [muted, sendSpeechToAi, soundEffectsEnabled, startAudioSimulation, stopAudioSimulation]);
+  }, [ensureMicMeter, mode, sendSpeechToAi, soundEffectsEnabled, startAudioSimulation, stopAudioSimulation]);
 
   const stopListening = useCallback(() => {
     if (silenceTimerRef.current) {
@@ -395,28 +614,38 @@ export function useVoiceAssistant({
   }, [startListening, stopAudioSimulation]);
 
   const toggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      if (next) {
-        stopListening();
-        ttsQueueRef.current?.stop();
-      } else {
-        startListening();
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    if (next) {
+      if (restartTimerRef.current) {
+        clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
       }
-      return next;
-    });
-  }, [startListening, stopListening]);
+      stopListening();
+      if (mode === "call") {
+        stopMicMeter();
+      }
+      ttsQueueRef.current?.stop();
+    } else {
+      startListening(true);
+    }
+  }, [mode, startListening, stopListening, stopMicMeter]);
 
   // Cleanup on unmount
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
       if (audioSimTimerRef.current) clearInterval(audioSimTimerRef.current);
+      stopMicMeter();
       recognitionRef.current?.abort();
       ttsQueueRef.current?.stop();
       abortControllerRef.current?.abort();
     };
-  }, []);
+  }, [stopMicMeter]);
 
   const retryLastPrompt = useCallback(() => {
     setError("");
@@ -441,6 +670,9 @@ export function useVoiceAssistant({
     error,
     muted,
     audioLevel,
+    audioBands,
+    voiceTone,
+    micPermission,
     startListening,
     stopListening,
     interrupt,

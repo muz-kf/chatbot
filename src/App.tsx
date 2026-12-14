@@ -10,6 +10,7 @@ import { ChatSidebar } from "./components/chat/ChatSidebar";
 import { MessageList } from "./components/chat/MessageList";
 import { WelcomeScreen } from "./components/chat/WelcomeScreen";
 import { VoiceModeView } from "./features/voice/VoiceModeView";
+import { CallModeView } from "./features/call/CallModeView";
 import { BootloaderScreen } from "./components/chat/BootloaderScreen";
 import { SettingsDialog } from "./components/chat/SettingsDialog";
 import { processAttachment, recordedAudioToWav } from "./lib/attachmentProcessing";
@@ -125,6 +126,13 @@ function App() {
   const [defaultAiName, setDefaultAiName] = useState<string>(() => {
     return window.localStorage.getItem("chat-default-ai-name") || "DAZZ";
   });
+  const [customInstructions, setCustomInstructions] = useState<string>(() => {
+    return window.localStorage.getItem("chat-custom-instructions") || "";
+  });
+  const handleCustomInstructionsChange = (instructions: string) => {
+    setCustomInstructions(instructions);
+    window.localStorage.setItem("chat-custom-instructions", instructions);
+  };
   const [chatAiNames, setChatAiNames] = useState<Record<string, string>>({});
 
   const activeAiName = activeChatId
@@ -174,6 +182,44 @@ function App() {
   const handleExitVoiceMode = useCallback(() => {
     navigateTo("/", activeChatId ? { chatId: activeChatId } : undefined);
   }, [activeChatId, navigateTo]);
+
+  const handleOpenCallMode = useCallback(() => {
+    navigateTo("/call", activeChatId ? { chatId: activeChatId } : undefined);
+  }, [activeChatId, navigateTo]);
+
+  const handleExitCallMode = useCallback(() => {
+    navigateTo("/", activeChatId ? { chatId: activeChatId } : undefined);
+  }, [activeChatId, navigateTo]);
+
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleAppTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  }, []);
+
+  const handleAppTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (!touchStartRef.current || e.changedTouches.length !== 1) return;
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (!window.matchMedia("(max-width: 767px)").matches) return;
+      if (currentPath !== "/" || settingsOpen) return;
+
+      const touch = e.changedTouches[0];
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+      if (Math.abs(deltaX) <= Math.abs(deltaY)) return;
+
+      if (!sidebarOpen && start.x <= 36 && deltaX > 50) {
+        setSidebarOpen(true);
+      } else if (sidebarOpen && deltaX < -50) {
+        setSidebarOpen(false);
+      }
+    },
+    [currentPath, settingsOpen, sidebarOpen],
+  );
 
   const handleProviderChange = (newProvider: AiProvider) => {
     setProvider(newProvider);
@@ -963,7 +1009,11 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      onTouchStart={handleAppTouchStart}
+      onTouchEnd={handleAppTouchEnd}
+    >
       <div className="cosmic-backdrop" aria-hidden="true">
         <div className="cosmic-glow cosmic-glow-violet" />
         <div className="cosmic-glow cosmic-glow-blue" />
@@ -983,6 +1033,8 @@ function App() {
             onSignOut={() => void signOut()}
             onToggleSettings={() => setSettingsOpen(true)}
             onOpenVoiceMode={handleOpenVoiceMode}
+            onOpenCallMode={handleOpenCallMode}
+            aiName={activeAiName}
           />
           <main className="chat-workspace">
         <ChatHeader
@@ -992,6 +1044,7 @@ function App() {
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           onScrollLatest={() => scrollToBottom(true)}
           onOpenVoiceMode={handleOpenVoiceMode}
+          onOpenCallMode={handleOpenCallMode}
           onOpenSettings={() => setSettingsOpen(true)}
         />
         <section ref={viewportRef} className="conversation-viewport" aria-label={`Conversation with ${activeAiName}`}>
@@ -1086,6 +1139,33 @@ function App() {
           }}
         />
       )}
+      {currentPath === "/call" && authState === "authenticated" && (
+        <CallModeView
+          chatId={activeChatId}
+          aiName={activeAiName}
+          provider={provider}
+          voiceSettings={voiceSettings}
+          theme={theme}
+          userLocation={userLocation}
+          onExit={handleExitCallMode}
+          onTurnComplete={(userMsg, assistantMsg, turnChatId) => {
+            if (!activeChatId) {
+              setActiveChatId(turnChatId);
+            }
+            setMessages((prev) => [...prev, userMsg, assistantMsg]);
+            void queryClient.invalidateQueries({ queryKey: queryKeys.chats });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.chat(turnChatId) });
+          }}
+          onCreateChat={async (firstMessage) => {
+            const { chat: createdChat } = await createChatMutation.mutateAsync(
+              firstMessage || "Call conversation",
+            );
+            setActiveChatId(createdChat.id);
+            setChats((current) => [createdChat, ...current]);
+            return createdChat.id;
+          }}
+        />
+      )}
       {authState === "authenticated" && (
         <SettingsDialog
           open={settingsOpen}
@@ -1098,6 +1178,8 @@ function App() {
           onProviderChange={handleProviderChange}
           defaultAiName={defaultAiName}
           onDefaultAiNameChange={handleDefaultAiNameChange}
+          customInstructions={customInstructions}
+          onCustomInstructionsChange={handleCustomInstructionsChange}
           sendOnVoiceEnd={sendOnVoiceEnd}
           onSendOnVoiceEndChange={handleSendOnVoiceEndChange}
           autoListenOnResponse={autoListenOnResponse}

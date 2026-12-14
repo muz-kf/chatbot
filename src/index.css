@@ -6266,9 +6266,9 @@ button {
     flex-shrink: 0;
   }
 
-  /* Ensure sidebar toggle and settings buttons are visible on mobile */
+  /* Hide sidebar toggle on mobile (open via DAZZ logo tap or left-edge swipe) */
   .sidebar-toggle {
-    display: inline-flex !important;
+    display: none !important;
   }
 
   .composer-area {

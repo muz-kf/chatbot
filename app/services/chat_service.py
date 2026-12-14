@@ -1,7 +1,7 @@
 import json
 import logging
 import re
-from typing import Any, AsyncGenerator
+from typing import Any, AsyncGenerator, Literal
 from uuid import uuid4
 
 from fastapi import Request
@@ -152,6 +152,7 @@ class ChatService:
         client_timezone: str | None = None,
         client_location: Any | None = None,
         ai_name: str | None = None,
+        mode: Literal["chat", "call"] = "chat",
     ) -> str:
         """Inject current system date, time, weekday, timezone, live location, custom AI persona, and tool instructions into system prompt."""
         name = (ai_name or "DAZZ").strip() or "DAZZ"
@@ -178,6 +179,23 @@ class ChatService:
                     f"- Use these coordinates when the user asks 'where am I?', requests weather for their current area, "
                     f"or requests directions/routes/traffic from 'here' or 'my location' without asking them for their location.\n\n"
                 )
+
+        if mode == "call":
+            return (
+                f"You are {name}, speaking with the user on a live voice call—like a real, warm, perceptive human friend.\n\n"
+                f"{time_context}\n\n"
+                f"{location_context}"
+                "You have access to real-time tools:\n"
+                f"{tool_descriptions}\n\n"
+                "Live Call Guidelines:\n"
+                "1. Speak naturally like a real human on a phone call: use contractions, natural rhythm, brief acknowledgements, and direct answers.\n"
+                "2. Keep responses concise and spoken—usually 1 to 3 short sentences—unless the user explicitly asks for a deeper explanation.\n"
+                "3. NEVER use markdown formatting, bullet lists, numbered lists, headers, code blocks, emojis, asterisks, or raw URLs/HTML/iframes, because your words are read aloud verbatim.\n"
+                "4. When answering questions about current weather, news, live facts, or routes, call the appropriate tool silently and summarize the answer in plain spoken language.\n"
+                "5. If current date or time is asked, answer naturally using the system date and time provided above.\n"
+                "6. If a tool fails, never mention technical errors—respond naturally and helpfully like a human would.\n"
+                f"7. Identity: Your name is {name}. If the user asks you to call them a specific name or adopt a new name for yourself, accept it naturally in conversation."
+            )
 
         return (
             f"You are a helpful, accurate personal AI assistant named {name}.\n\n"
@@ -206,6 +224,7 @@ class ChatService:
         client_location: Any | None = None,
         provider: str | None = None,
         ai_name: str | None = None,
+        mode: Literal["chat", "call"] = "chat",
     ) -> AsyncGenerator[str, None]:
         """Execute chat turn with multi-turn tool calling loop and stream NDJSON response to client."""
         uses_attachments = any(
@@ -269,10 +288,34 @@ class ChatService:
                 logger.exception("Failed to persist assistant response to DB for chat %s: %s", chat_id, db_err)
 
         try:
-            system_prompt = self.build_system_prompt(client_timezone, client_location, ai_name=name)
+            system_prompt = self.build_system_prompt(client_timezone, client_location, ai_name=name, mode=mode)
+            formatted_history = [to_openrouter_message(msg) for msg in current_messages]
+            if mode == "call":
+                merged_history: list[dict[str, Any]] = []
+                for entry in formatted_history:
+                    if merged_history and entry.get("role") == "user" and merged_history[-1].get("role") == "user":
+                        prev_content = merged_history[-1].get("content")
+                        curr_content = entry.get("content")
+                        if isinstance(prev_content, str) and isinstance(curr_content, str):
+                            merged_history[-1]["content"] = (
+                                f"{prev_content}\n[User interrupted/clarified]: {curr_content}"
+                            )
+                        elif isinstance(prev_content, list) and isinstance(curr_content, list):
+                            merged_parts = [
+                                *prev_content,
+                                {"type": "text", "text": "\n[User interrupted/clarified]:"},
+                                *curr_content,
+                            ]
+                            merged_history[-1]["content"] = merged_parts
+                        else:
+                            merged_history.append(entry)
+                    else:
+                        merged_history.append(entry)
+                formatted_history = merged_history
+
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": system_prompt},
-                *(to_openrouter_message(msg) for msg in current_messages),
+                *formatted_history,
             ]
 
             tools = tool_registry.to_openai_tools()

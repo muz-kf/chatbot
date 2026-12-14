@@ -42,6 +42,8 @@ export interface SettingsDialogProps {
   onProviderChange: (provider: AiProvider) => void;
   defaultAiName: string;
   onDefaultAiNameChange: (name: string) => void;
+  customInstructions?: string;
+  onCustomInstructionsChange?: (instructions: string) => void;
   sendOnVoiceEnd: boolean;
   onSendOnVoiceEndChange: (enabled: boolean) => void;
   autoListenOnResponse: boolean;
@@ -65,6 +67,8 @@ export function SettingsDialog({
   onProviderChange,
   defaultAiName,
   onDefaultAiNameChange,
+  customInstructions = "",
+  onCustomInstructionsChange,
   sendOnVoiceEnd,
   onSendOnVoiceEndChange,
   autoListenOnResponse,
@@ -461,6 +465,27 @@ export function SettingsDialog({
                           onChange={(e) => onDefaultAiNameChange(e.target.value)}
                           placeholder="e.g. DAZZ, Jarvis, Nova"
                           maxLength={30}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Custom AI Behavior Instructions (Preview) */}
+                    <div className="settings-card-item mt-4">
+                      <div className="settings-field">
+                        <label htmlFor="custom-ai-instructions" className="setting-label-bold">
+                          Custom Behavior Instructions
+                        </label>
+                        <span className="setting-desc-text block mb-2">
+                          Customize how {defaultAiName || "the AI"} thinks, responds, and adapts to your workflow. (Saved locally; full prompt integration coming soon.)
+                        </span>
+                        <textarea
+                          id="custom-ai-instructions"
+                          className="setting-text-input"
+                          rows={4}
+                          value={customInstructions}
+                          onChange={(e) => onCustomInstructionsChange?.(e.target.value)}
+                          placeholder="e.g. Be concise, challenge my assumptions, and prefer TypeScript examples..."
+                          maxLength={2000}
                         />
                       </div>
                     </div>
