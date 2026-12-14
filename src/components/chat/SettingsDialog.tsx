@@ -510,7 +510,7 @@ export function SettingsDialog({
                         <textarea
                           id="custom-ai-instructions"
                           className="setting-text-input"
-                          rows={4}
+                          rows={3}
                           value={customInstructions}
                           onChange={(e) => onCustomInstructionsChange?.(e.target.value)}
                           placeholder="e.g. Be concise, challenge my assumptions, and prefer TypeScript examples..."

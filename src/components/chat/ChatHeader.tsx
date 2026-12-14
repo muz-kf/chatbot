@@ -1,4 +1,4 @@
-import { ArrowDown, Palette, PanelLeftClose, PanelLeftOpen, Phone, Radio, Settings } from "lucide-react";
+import { ArrowDown, PanelLeftClose, PanelLeftOpen, Phone, Radio, Settings } from "lucide-react";
 import { Button } from "../ui/button";
 import { DazzMark } from "./DazzMark";
 import type { AiProvider } from "../../types/chat";
@@ -56,40 +56,39 @@ export function ChatHeader({
             variant="ghost"
             size="icon"
             className="header-settings-btn"
-            aria-label="Settings and Themes"
-            title="Settings & Themes"
+            aria-label="Settings"
+            title="Settings"
             onClick={onOpenSettings}
           >
-            <Palette size={18} className="desktop-only" />
-            <Settings size={18} className="mobile-only" />
+            <Settings size={17} />
           </Button>
         )}
         {onOpenCallMode && (
           <Button
             variant="outline"
+            size="icon"
             className="header-call-mode-btn"
             aria-label={`Call ${aiName}`}
-            title={`Call ${aiName} (Live human-like voice call)`}
+            title={`Call ${aiName} (Live voice call)`}
             onClick={onOpenCallMode}
           >
-            <Phone size={14} className="header-call-icon" />
-            <span className="header-call-label">Call {aiName}</span>
+            <Phone size={15} className="header-call-icon" />
           </Button>
         )}
         {onOpenVoiceMode && (
           <Button
             variant="outline"
+            size="icon"
             className="header-voice-mode-btn"
             aria-label="Enter Voice Mode"
             title="Enter Voice Mode (Hands-free voice assistant)"
             onClick={onOpenVoiceMode}
           >
-            <Radio size={13} className="header-voice-icon" />
-            <span>Voice Mode</span>
+            <Radio size={15} className="header-voice-icon" />
           </Button>
         )}
         <span className="model-pill">
-          <span /> {aiName} · {provider === "groq" ? "Groq" : "OpenRouter"}
+          <span /> {provider === "groq" ? "Groq" : "OpenRouter"}
         </span>
         <Button
           variant="ghost"

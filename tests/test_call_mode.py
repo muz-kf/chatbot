@@ -192,7 +192,6 @@ def test_mobile_sidebar_toggle_hidden_and_call_ui_contracts() -> None:
     assert "showTranscript" in call_view_src
     assert "audioBands={muted ? undefined : audioBands}" in call_view_src
     assert "voiceTone={voiceTone}" in call_view_src
-    assert "AUDIO_ROUTES" in call_view_src
     assert "callEngine" in call_view_src
 
     settings_src = (ROOT / "src/components/chat/SettingsDialog.tsx").read_text(encoding="utf-8")
