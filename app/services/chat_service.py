@@ -289,9 +289,33 @@ class ChatService:
 
         try:
             system_prompt = self.build_system_prompt(client_timezone, client_location, ai_name=name, mode=mode)
+            formatted_history = [to_openrouter_message(msg) for msg in current_messages]
+            if mode == "call":
+                merged_history: list[dict[str, Any]] = []
+                for entry in formatted_history:
+                    if merged_history and entry.get("role") == "user" and merged_history[-1].get("role") == "user":
+                        prev_content = merged_history[-1].get("content")
+                        curr_content = entry.get("content")
+                        if isinstance(prev_content, str) and isinstance(curr_content, str):
+                            merged_history[-1]["content"] = (
+                                f"{prev_content}\n[User interrupted/clarified]: {curr_content}"
+                            )
+                        elif isinstance(prev_content, list) and isinstance(curr_content, list):
+                            merged_parts = [
+                                *prev_content,
+                                {"type": "text", "text": "\n[User interrupted/clarified]:"},
+                                *curr_content,
+                            ]
+                            merged_history[-1]["content"] = merged_parts
+                        else:
+                            merged_history.append(entry)
+                    else:
+                        merged_history.append(entry)
+                formatted_history = merged_history
+
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": system_prompt},
-                *(to_openrouter_message(msg) for msg in current_messages),
+                *formatted_history,
             ]
 
             tools = tool_registry.to_openai_tools()

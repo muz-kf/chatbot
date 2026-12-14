@@ -4,6 +4,8 @@ import type { VoiceAssistantStatus } from "./useVoiceAssistant";
 export interface JarvisArcReactorProps {
   status: VoiceAssistantStatus;
   audioLevel: number; // 0 to 1
+  audioBands?: number[]; // optional live speech-band spectrum (0 to 1)
+  voiceTone?: number; // optional spectral centroid 0 (warm/low) to 1 (bright/high)
   onClick?: () => void;
   aiName?: string;
   theme?: string;
@@ -13,13 +15,16 @@ export interface JarvisArcReactorProps {
 export function JarvisArcReactor({
   status,
   audioLevel,
+  audioBands,
+  voiceTone = 0.5,
   onClick,
   aiName = "JARVIS",
   theme = "dazz",
   hasError = false,
 }: JarvisArcReactorProps) {
-  // Dynamic scale and pulse factors based on status and audio reactivity
-  const scale = 1 + (status === "speaking" || status === "listening" ? audioLevel * 0.15 : 0.03);
+  // Dynamic scale and pulse factors based on status, power, and tone
+  const toneBoost = status === "listening" ? 0.96 + voiceTone * 0.08 : 1;
+  const scale = (1 + (status === "speaking" || status === "listening" ? audioLevel * 0.18 : 0.03)) * toneBoost;
   const ringSpeedClass =
     status === "thinking"
       ? "speed-turbo"
@@ -30,16 +35,24 @@ export function JarvisArcReactor({
       : "speed-slow";
 
   const numBars = 32;
+  const hasLiveBands = Boolean(audioBands && audioBands.length > 0);
   const bars = Array.from({ length: numBars }).map((_, i) => {
     const angle = (i / numBars) * 360;
-    const height =
-      status === "speaking"
-        ? 12 + Math.sin((i / numBars) * Math.PI * 4 + Date.now() / 200) * 10 * audioLevel + audioLevel * 14
-        : status === "listening"
-        ? 8 + Math.abs(Math.sin((i / numBars) * Math.PI * 2)) * 12 * audioLevel
-        : status === "thinking"
-        ? 6 + ((i % 4) * 3)
-        : 5;
+    let height = 5;
+    if (status === "speaking") {
+      height = 12 + Math.sin((i / numBars) * Math.PI * 4 + Date.now() / 200) * 10 * audioLevel + audioLevel * 14;
+    } else if (status === "listening") {
+      if (hasLiveBands && audioBands) {
+        // Mirror 16 speech bands symmetrically around the reactor ring, modulated by voice tone
+        const bandIdx = i < numBars / 2 ? i : numBars - 1 - i;
+        const bandVal = audioBands[bandIdx % audioBands.length] ?? audioLevel;
+        height = 6 + bandVal * (24 + voiceTone * 10) + audioLevel * 8;
+      } else {
+        height = 8 + Math.abs(Math.sin((i / numBars) * Math.PI * 2)) * 16 * audioLevel;
+      }
+    } else if (status === "thinking") {
+      height = 6 + ((i % 4) * 3);
+    }
     return { angle, height };
   });
 
@@ -201,14 +214,14 @@ export function JarvisArcReactor({
         <circle
           cx="180"
           cy="180"
-          r={status === "speaking" ? 44 + audioLevel * 8 : status === "listening" ? 38 + audioLevel * 6 : 34}
+          r={status === "speaking" ? 44 + audioLevel * 10 : status === "listening" ? 38 + audioLevel * 10 : 34}
           fill="url(#reactorCoreGlow)"
           filter="url(#arcBloom)"
         />
         <circle
           cx="180"
           cy="180"
-          r={16 + (status === "speaking" ? audioLevel * 5 : 0)}
+          r={16 + (status === "speaking" || status === "listening" ? audioLevel * 7 : 0)}
           fill="#ffffff"
           opacity="0.95"
           filter="url(#arcBloom)"

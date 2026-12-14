@@ -68,12 +68,12 @@ export function ChatHeader({
           <Button
             variant="outline"
             className="header-call-mode-btn"
-            aria-label="Call AI"
-            title="Call AI (Live human-like voice call)"
+            aria-label={`Call ${aiName}`}
+            title={`Call ${aiName} (Live human-like voice call)`}
             onClick={onOpenCallMode}
           >
             <Phone size={14} className="header-call-icon" />
-            <span className="header-call-label">Call AI</span>
+            <span className="header-call-label">Call {aiName}</span>
           </Button>
         )}
         {onOpenVoiceMode && (

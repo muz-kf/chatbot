@@ -126,6 +126,13 @@ function App() {
   const [defaultAiName, setDefaultAiName] = useState<string>(() => {
     return window.localStorage.getItem("chat-default-ai-name") || "DAZZ";
   });
+  const [customInstructions, setCustomInstructions] = useState<string>(() => {
+    return window.localStorage.getItem("chat-custom-instructions") || "";
+  });
+  const handleCustomInstructionsChange = (instructions: string) => {
+    setCustomInstructions(instructions);
+    window.localStorage.setItem("chat-custom-instructions", instructions);
+  };
   const [chatAiNames, setChatAiNames] = useState<Record<string, string>>({});
 
   const activeAiName = activeChatId
@@ -1027,6 +1034,7 @@ function App() {
             onToggleSettings={() => setSettingsOpen(true)}
             onOpenVoiceMode={handleOpenVoiceMode}
             onOpenCallMode={handleOpenCallMode}
+            aiName={activeAiName}
           />
           <main className="chat-workspace">
         <ChatHeader
@@ -1170,6 +1178,8 @@ function App() {
           onProviderChange={handleProviderChange}
           defaultAiName={defaultAiName}
           onDefaultAiNameChange={handleDefaultAiNameChange}
+          customInstructions={customInstructions}
+          onCustomInstructionsChange={handleCustomInstructionsChange}
           sendOnVoiceEnd={sendOnVoiceEnd}
           onSendOnVoiceEndChange={handleSendOnVoiceEndChange}
           autoListenOnResponse={autoListenOnResponse}

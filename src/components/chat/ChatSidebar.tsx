@@ -34,6 +34,7 @@ type ChatSidebarProps = {
   onToggleSettings: () => void;
   onOpenVoiceMode?: () => void;
   onOpenCallMode?: () => void;
+  aiName?: string;
   [key: string]: any;
 };
 
@@ -51,6 +52,7 @@ export function ChatSidebar({
   onToggleSettings,
   onOpenVoiceMode,
   onOpenCallMode,
+  aiName = "DAZZ",
 }: ChatSidebarProps) {
   const sidebarRef = useRef<HTMLElement>(null);
 
@@ -111,10 +113,10 @@ export function ChatSidebar({
             variant="outline"
             className="new-chat-button call-mode-launch-btn"
             onClick={onOpenCallMode}
-            title="Call AI (Live human-like voice call)"
+            title={`Call ${aiName} (Live human-like voice call)`}
           >
             <Phone size={15} className="call-launch-icon" />
-            <span>Call AI</span>
+            <span>Call {aiName}</span>
           </Button>
         )}
 

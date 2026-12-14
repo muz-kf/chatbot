@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Bluetooth,
+  Headphones,
+  MessageSquareText,
   Mic,
   MicOff,
-  Phone,
   PhoneOff,
   RotateCcw,
   Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import { JarvisArcReactor } from "../voice/JarvisArcReactor";
@@ -28,6 +29,16 @@ export interface CallModeViewProps {
   onCreateChat?: (firstMessage: string) => Promise<string>;
 }
 
+type AudioRoute = "speaker" | "handsfree" | "bluetooth";
+
+const AUDIO_ROUTES: AudioRoute[] = ["speaker", "handsfree", "bluetooth"];
+
+const AUDIO_ROUTE_META: Record<AudioRoute, { label: string }> = {
+  speaker: { label: "Speaker" },
+  handsfree: { label: "Handsfree" },
+  bluetooth: { label: "Bluetooth" },
+};
+
 function formatCallDuration(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
   const secs = totalSeconds % 60;
@@ -45,9 +56,10 @@ export function CallModeView({
   onTurnComplete,
   onCreateChat,
 }: CallModeViewProps) {
-  const [soundEffectsEnabled, setSoundEffectsEnabled] = useState(true);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const subtitleContainerRef = useRef<HTMLDivElement>(null);
+  const [audioRoute, setAudioRoute] = useState<AudioRoute>("speaker");
+  const [showTranscript, setShowTranscript] = useState(false);
+  const transcriptRef = useRef<HTMLDivElement>(null);
 
   const {
     status,
@@ -57,6 +69,9 @@ export function CallModeView({
     error,
     muted,
     audioLevel,
+    audioBands,
+    voiceTone,
+    micPermission,
     startListening,
     interrupt,
     toggleMute,
@@ -68,7 +83,7 @@ export function CallModeView({
     provider,
     voiceSettings,
     userLocation,
-    soundEffectsEnabled,
+    soundEffectsEnabled: false,
     mode: "call",
     onTurnComplete,
     onCreateChat,
@@ -90,9 +105,13 @@ export function CallModeView({
   }, []);
 
   useEffect(() => {
-    if (soundEffectsEnabled) {
-      playJarvisStartupSweep();
+    if (showTranscript && transcriptRef.current) {
+      transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
     }
+  }, [showTranscript, transcript, interimTranscript, lastAssistantReply]);
+
+  useEffect(() => {
+    playJarvisStartupSweep();
     const timer = window.setTimeout(() => {
       startListening();
     }, 450);
@@ -102,12 +121,6 @@ export function CallModeView({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (subtitleContainerRef.current) {
-      subtitleContainerRef.current.scrollTop = subtitleContainerRef.current.scrollHeight;
-    }
-  }, [transcript, interimTranscript, lastAssistantReply]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -135,33 +148,54 @@ export function CallModeView({
   }, [status]);
 
   const handleExit = () => {
-    if (soundEffectsEnabled) {
-      playDeactivationChime();
-    }
+    playDeactivationChime();
     onExit();
   };
 
+  const handleCycleAudioRoute = async () => {
+    const nextIdx = (AUDIO_ROUTES.indexOf(audioRoute) + 1) % AUDIO_ROUTES.length;
+    const nextRoute = AUDIO_ROUTES[nextIdx];
+    setAudioRoute(nextRoute);
+
+    // Use browser audio output picker when available (e.g., Bluetooth / external headset)
+    const mediaDevices = navigator.mediaDevices as MediaDevices & {
+      selectAudioOutput?: () => Promise<MediaDeviceInfo>;
+    };
+    if ((nextRoute === "bluetooth" || nextRoute === "handsfree") && mediaDevices?.selectAudioOutput) {
+      try {
+        await mediaDevices.selectAudioOutput();
+      } catch {
+        // User dismissed or browser denied; keep visual route state
+      }
+    }
+  };
+
   const getStatusLabel = (s: VoiceAssistantStatus) => {
+    if (micPermission === "denied") return "Mic blocked";
+    if (micPermission === "unavailable") return "No mic found";
     if (error) return "Connection issue";
-    if (muted) return "Call muted";
+    if (muted) return "Muted";
     switch (s) {
       case "listening":
-        return "Live · Listening";
+        return "Listening";
       case "thinking":
         return "Thinking...";
       case "speaking":
-        return `${aiName} is speaking`;
+        return "Speaking";
       default:
         return "Connected";
     }
   };
 
-  const hasAiResponse = Boolean(lastAssistantReply);
-  const hasUserSpeech = Boolean(transcript || interimTranscript);
+  const renderAudioRouteIcon = () => {
+    if (audioRoute === "bluetooth") return <Bluetooth size={22} />;
+    if (audioRoute === "handsfree") return <Headphones size={22} />;
+    return <Volume2 size={22} />;
+  };
 
   return (
     <div
-      className={`jarvis-voice-mode-root call-mode-root theme-${theme}`}
+      className={`jarvis-voice-mode-root call-screen-root theme-${theme}`}
       data-theme={theme}
       role="dialog"
       aria-label={`Live call with ${aiName}`}
@@ -170,182 +204,161 @@ export function CallModeView({
       <div className="jarvis-grid-backdrop" aria-hidden="true" />
       <div className="jarvis-radial-vignette" aria-hidden="true" />
 
-      <header className="jarvis-hud-header">
-        <div className="jarvis-hud-brand">
-          <div className="jarvis-status-beacon" data-status={muted ? "muted" : status} />
-          <div className="jarvis-brand-text">
-            <span className="jarvis-system-id">
-              <Phone size={11} className="inline mr-1.5 opacity-80" />
-              {aiName.toUpperCase()} LIVE CALL · {formatCallDuration(elapsedSeconds)}
-            </span>
-            <span className="jarvis-provider-tag">
-              {provider === "groq" ? "GROQ // REALTIME" : "OPENROUTER // LIVE"}
-            </span>
-          </div>
+      {/* Top Caller Info & Call Timer */}
+      <header className="call-screen-header">
+        <div className="call-caller-badge">
+          <span className="call-live-dot" data-status={error ? "error" : muted ? "muted" : status} />
+          <span className="call-provider-chip">
+            {provider === "groq" ? "Groq Live" : "OpenRouter Live"}
+          </span>
         </div>
-
-        <div className="jarvis-header-actions">
-          <button
-            type="button"
-            className="jarvis-icon-btn"
-            onClick={() => setSoundEffectsEnabled((prev) => !prev)}
-            title={soundEffectsEnabled ? "Mute call chimes" : "Enable call chimes"}
-            aria-label={soundEffectsEnabled ? "Mute call chimes" : "Enable call chimes"}
-          >
-            {soundEffectsEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
-          </button>
-
-          <button
-            type="button"
-            className="jarvis-exit-btn call-end-btn"
-            onClick={handleExit}
-            title="End Call (Esc)"
-            aria-label="End Call"
-          >
-            <PhoneOff size={16} />
-            <span>End Call</span>
-          </button>
+        <h1 className="call-caller-name">{aiName}</h1>
+        <div className="call-meta-row">
+          <span className="call-timer">{formatCallDuration(elapsedSeconds)}</span>
+          <span className="call-meta-sep" aria-hidden="true">·</span>
+          <span className="call-status-text">{getStatusLabel(status)}</span>
         </div>
       </header>
 
-      <main className={`jarvis-hud-stage ${hasAiResponse ? "has-response" : "is-centered"}`}>
-        <div className="jarvis-reactor-panel">
+      {/* Center Animated Circle Orb */}
+      <main className="call-screen-stage">
+        <div className="call-orb-frame">
           <JarvisArcReactor
             status={error ? "idle" : muted ? "idle" : status}
             audioLevel={muted ? 0 : audioLevel}
+            audioBands={muted ? undefined : audioBands}
+            voiceTone={voiceTone}
             aiName={aiName}
             theme={theme}
+            onClick={() => {
+              if (error) {
+                clearError();
+                startListening(true);
+              } else if (status === "speaking") {
+                interrupt();
+              } else {
+                toggleMute();
+              }
+            }}
           />
-          <div className="jarvis-status-badge" data-status={error ? "error" : muted ? "muted" : status}>
-            <span className="status-dot" />
-            <span className="status-label">{getStatusLabel(status)}</span>
+        </div>
+
+        {showTranscript && (
+          <section
+            ref={transcriptRef}
+            className="call-transcript-drawer"
+            aria-label="Live call transcript"
+            aria-live="polite"
+          >
+            {(transcript || interimTranscript) && (
+              <div className="call-transcript-line is-user">
+                <span className="call-transcript-who">You</span>
+                <p>
+                  {transcript}
+                  {interimTranscript && <span className="interim-text"> {interimTranscript}</span>}
+                </p>
+              </div>
+            )}
+            {lastAssistantReply ? (
+              <div className="call-transcript-line is-ai">
+                <span className="call-transcript-who">{aiName}</span>
+                <p>
+                  {lastAssistantReply}
+                  {status === "speaking" && <span className="hud-cursor" />}
+                </p>
+              </div>
+            ) : (
+              !(transcript || interimTranscript) && (
+                <p className="call-transcript-empty">
+                  Live captions active — speak to see real-time responses.
+                </p>
+              )
+            )}
+          </section>
+        )}
+
+        {error && (
+          <div className="jarvis-error-banner call-error-banner" role="alert">
+            <AlertTriangle size={14} className="shrink-0" />
+            <span className="error-message-text">{error}</span>
+            <div className="error-banner-actions">
+              <button
+                type="button"
+                className="error-retry-btn"
+                onClick={retryLastPrompt}
+                title="Retry"
+                aria-label="Retry"
+              >
+                <RotateCcw size={12} />
+                <span>Retry</span>
+              </button>
+              <button
+                type="button"
+                className="error-dismiss-btn"
+                onClick={clearError}
+                title="Dismiss"
+                aria-label="Dismiss"
+              >
+                <X size={12} />
+              </button>
+            </div>
           </div>
-
-          {error && (
-            <div className="jarvis-error-banner" role="alert">
-              <AlertTriangle size={14} className="shrink-0" />
-              <span className="error-message-text">{error}</span>
-              <div className="error-banner-actions">
-                <button
-                  type="button"
-                  className="error-retry-btn"
-                  onClick={retryLastPrompt}
-                  title="Retry previous query"
-                  aria-label="Retry previous query"
-                >
-                  <RotateCcw size={12} />
-                  <span>Retry</span>
-                </button>
-                <button
-                  type="button"
-                  className="error-dismiss-btn"
-                  onClick={clearError}
-                  title="Dismiss error"
-                  aria-label="Dismiss error"
-                >
-                  <X size={12} />
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div
-          ref={subtitleContainerRef}
-          className={`jarvis-subtitle-card jarvis-speech-stream ${hasAiResponse ? "has-content" : "is-new-chat"} ${hasUserSpeech ? "has-transcription" : ""} ${error ? "has-stream-error" : ""}`}
-          aria-live="polite"
-        >
-          {(transcript || interimTranscript) && (
-            <div className="subtitle-turn user-turn">
-              <span className="turn-label">YOU</span>
-              <p className="turn-text">
-                {transcript}
-                {interimTranscript && (
-                  <span className="interim-text"> {interimTranscript}</span>
-                )}
-                <span className="hud-cursor" />
-              </p>
-            </div>
-          )}
-
-          {error && (
-            <div className="subtitle-turn error-turn" role="alert">
-              <span className="turn-label">CALL NOTICE</span>
-              <div className="voice-error-card">
-                <AlertTriangle size={16} className="error-card-icon" />
-                <div className="error-card-body">
-                  <p className="error-card-text">{error}</p>
-                  <span className="error-card-hint">
-                    Check network connection or tap retry.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="error-card-retry"
-                  onClick={retryLastPrompt}
-                  aria-label="Retry query"
-                >
-                  <RotateCcw size={13} />
-                  <span>Retry</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {lastAssistantReply && (
-            <div className="subtitle-turn assistant-turn">
-              <span className="turn-label">{aiName.toUpperCase()}</span>
-              <p className="turn-text">
-                {lastAssistantReply}
-                {status === "speaking" && <span className="hud-cursor" />}
-              </p>
-            </div>
-          )}
-        </div>
+        )}
       </main>
 
-      <footer className="jarvis-control-deck">
-        <div className="hud-corner-mark bottom-left" aria-hidden="true">
-          <span className="hud-bracket" />
-          <span className="hud-code">CALL // LIVE VOICE</span>
+      {/* Bottom Phone-Call Control Dock */}
+      <footer className="call-screen-dock">
+        <div className="call-dock-item">
+          <button
+            type="button"
+            className={`call-circle-btn ${muted ? "is-active-muted" : ""}`}
+            onClick={toggleMute}
+            aria-label={muted ? "Unmute microphone" : "Mute microphone"}
+            title={muted ? "Unmute (M)" : "Mute (M)"}
+          >
+            {muted ? <MicOff size={22} /> : <Mic size={22} />}
+          </button>
+          <span className="call-dock-label">{muted ? "Unmute" : "Mute"}</span>
         </div>
 
-        <div className="control-cluster">
-          {status === "speaking" ? (
-            <button
-              type="button"
-              className="jarvis-pill-button btn-interrupt"
-              onClick={interrupt}
-              aria-label="Tap to interrupt AI and speak"
-            >
-              <Mic size={18} />
-              <span>Tap to Interrupt</span>
-              <kbd>Space</kbd>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={`jarvis-pill-button btn-mic ${muted ? "is-muted" : "is-active"} ${error ? "has-error-state" : ""}`}
-              onClick={() => {
-                if (error) {
-                  clearError();
-                  startListening(true);
-                } else {
-                  toggleMute();
-                }
-              }}
-              aria-label={error ? "Tap to try again" : muted ? "Unmute microphone (M)" : "Mute microphone (M)"}
-            >
-              {muted ? <MicOff size={18} /> : <Mic size={18} />}
-              <span>{error ? "Tap to Try Again" : muted ? "Microphone Muted" : "Listening Active"}</span>
-              <kbd>{error ? "R" : "M"}</kbd>
-            </button>
-          )}
+        <div className="call-dock-item">
+          <button
+            type="button"
+            className={`call-circle-btn ${audioRoute !== "speaker" ? "is-active-route" : ""}`}
+            onClick={() => void handleCycleAudioRoute()}
+            aria-label={`Audio output: ${AUDIO_ROUTE_META[audioRoute].label}. Tap to switch`}
+            title={`Audio output: ${AUDIO_ROUTE_META[audioRoute].label}`}
+          >
+            {renderAudioRouteIcon()}
+          </button>
+          <span className="call-dock-label">{AUDIO_ROUTE_META[audioRoute].label}</span>
         </div>
 
-        <div className="hud-corner-mark bottom-right" aria-hidden="true">
-          <span className="hud-bracket" />
-          <span className="hud-code">DUPLEX AUDIO // LOW LATENCY</span>
+        <div className="call-dock-item">
+          <button
+            type="button"
+            className={`call-circle-btn ${showTranscript ? "is-active-route" : ""}`}
+            onClick={() => setShowTranscript((prev) => !prev)}
+            aria-label={showTranscript ? "Hide live AI response" : "Show live AI response"}
+            aria-pressed={showTranscript}
+            title={showTranscript ? "Hide live text" : "Show live text"}
+          >
+            <MessageSquareText size={22} />
+          </button>
+          <span className="call-dock-label">Text</span>
+        </div>
+
+        <div className="call-dock-item">
+          <button
+            type="button"
+            className="call-circle-btn is-end-call"
+            onClick={handleExit}
+            aria-label="End call"
+            title="End call (Esc)"
+          >
+            <PhoneOff size={22} />
+          </button>
+          <span className="call-dock-label">End</span>
         </div>
       </footer>
     </div>
