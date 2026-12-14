@@ -7730,6 +7730,13 @@ button {
   box-shadow: 0 0 0 3px rgba(124, 86, 244, .19);
 }
 
+textarea.setting-text-input {
+  height: auto;
+  padding: 10px 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
 .setting-toggle-row {
   display: flex;
   align-items: center;

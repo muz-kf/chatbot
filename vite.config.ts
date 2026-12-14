@@ -11,7 +11,10 @@ export default defineConfig(({ mode }) => {
     server: {
       port: webPort,
       proxy: {
-        "/api": `http://127.0.0.1:${serverPort}`,
+        "/api": {
+          target: `http://127.0.0.1:${serverPort}`,
+          ws: true,
+        },
       },
     },
   };

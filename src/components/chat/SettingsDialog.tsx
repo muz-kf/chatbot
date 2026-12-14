@@ -20,6 +20,7 @@ import {
   fonts,
   themes,
   type AiProvider,
+  type CallEngine,
   type FontChoice,
   type ThemeChoice,
   type UserProfile,
@@ -48,6 +49,8 @@ export interface SettingsDialogProps {
   onSendOnVoiceEndChange: (enabled: boolean) => void;
   autoListenOnResponse: boolean;
   onAutoListenOnResponseChange: (enabled: boolean) => void;
+  callEngine?: CallEngine;
+  onCallEngineChange?: (engine: CallEngine) => void;
   voiceSettings: VoiceSettings;
   onVoiceSettingsChange: (settings: VoiceSettings) => void;
   user: UserProfile | null;
@@ -73,6 +76,8 @@ export function SettingsDialog({
   onSendOnVoiceEndChange,
   autoListenOnResponse,
   onAutoListenOnResponseChange,
+  callEngine = "rest",
+  onCallEngineChange,
   voiceSettings,
   onVoiceSettingsChange,
   user,
@@ -256,6 +261,30 @@ export function SettingsDialog({
                           />
                           <span className="voice-sender-knob" />
                         </label>
+                      </div>
+                    </div>
+
+                    {/* Call AI Transport Engine */}
+                    <div className="settings-card-item">
+                      <div className="settings-field">
+                        <label htmlFor="call-engine-select" className="setting-label-bold">
+                          Call AI Engine
+                        </label>
+                        <span className="setting-desc-text block mb-2">
+                          Choose between the standard turn-based REST Call API or the experimental WebSocket live-steering engine (allows mid-sentence interjections).
+                        </span>
+                        <div className="setting-select-wrap">
+                          <select
+                            id="call-engine-select"
+                            className="setting-select"
+                            value={callEngine}
+                            onChange={(e) => onCallEngineChange?.(e.target.value as CallEngine)}
+                          >
+                            <option value="rest">Native Call API (REST)</option>
+                            <option value="socket">Experimental Live Socket (WebSocket)</option>
+                          </select>
+                          <ChevronDown size={14} aria-hidden="true" />
+                        </div>
                       </div>
                     </div>
 
@@ -481,7 +510,7 @@ export function SettingsDialog({
                         <textarea
                           id="custom-ai-instructions"
                           className="setting-text-input"
-                          rows={4}
+                          rows={3}
                           value={customInstructions}
                           onChange={(e) => onCustomInstructionsChange?.(e.target.value)}
                           placeholder="e.g. Be concise, challenge my assumptions, and prefer TypeScript examples..."

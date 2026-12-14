@@ -3,7 +3,7 @@ import { createSpeechRecognition } from "../../lib/speechRecognition";
 import { StreamingTTSQueue, type VoiceSettings } from "../../lib/speechSynthesis";
 import { apiRequest } from "../../lib/api";
 import { getRandomId } from "../../lib/utils";
-import type { AiProvider, Message, UserLocation } from "../../types/chat";
+import type { AiProvider, CallEngine, Message, UserLocation } from "../../types/chat";
 import { playListenChime, playTurnReadyChime } from "./audioChime";
 
 export type VoiceAssistantStatus = "idle" | "listening" | "thinking" | "speaking";
@@ -17,6 +17,7 @@ export interface UseVoiceAssistantOptions {
   userLocation?: UserLocation | null;
   soundEffectsEnabled?: boolean;
   mode?: "voice" | "call";
+  callEngine?: CallEngine;
   onTurnComplete?: (userMsg: Message, assistantMsg: Message, chatId: string) => void;
   onCreateChat?: (firstMessage: string) => Promise<string>;
 }
@@ -29,6 +30,7 @@ export function useVoiceAssistant({
   userLocation,
   soundEffectsEnabled = true,
   mode = "voice",
+  callEngine = "rest",
   onTurnComplete,
   onCreateChat,
 }: UseVoiceAssistantOptions) {
@@ -46,6 +48,13 @@ export function useVoiceAssistant({
   const recognitionRef = useRef<ReturnType<typeof createSpeechRecognition> | null>(null);
   const ttsQueueRef = useRef<StreamingTTSQueue | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const wsConnectPromiseRef = useRef<Promise<WebSocket | null> | null>(null);
+  const wsActiveTurnIdRef = useRef<string | null>(null);
+  const wsReplyRef = useRef("");
+  const wsUserMsgRef = useRef<Message | null>(null);
+  const wsChatIdRef = useRef<string | null>(null);
+  const wsHasSpokenRef = useRef(false);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioSimTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -221,11 +230,166 @@ export function useVoiceAssistant({
     setAudioLevel(0);
   }, []);
 
+  const ensureCallSocket = useCallback(
+    async (targetChatId: string): Promise<WebSocket | null> => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && wsChatIdRef.current === targetChatId) {
+        return wsRef.current;
+      }
+      if (wsConnectPromiseRef.current) {
+        return wsConnectPromiseRef.current;
+      }
+
+      const promise = new Promise<WebSocket | null>((resolve) => {
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const url = `${protocol}//${window.location.host}/api/chats/${targetChatId}/call-ws`;
+        let settled = false;
+        const ws = new WebSocket(url);
+
+        const finish = (result: WebSocket | null) => {
+          if (settled) return;
+          settled = true;
+          wsConnectPromiseRef.current = null;
+          resolve(result);
+        };
+
+        const timeout = window.setTimeout(() => {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          finish(null);
+        }, 4000);
+
+        ws.onopen = () => {
+          const clientTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+          ws.send(
+            JSON.stringify({
+              type: "session_init",
+              provider,
+              aiName,
+              clientTimezone,
+              clientLocation: userLocation,
+            }),
+          );
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(String(event.data)) as {
+              type?: string;
+              turnId?: string;
+              newTurnId?: string;
+              token?: string;
+              fullText?: string;
+              message?: string;
+            };
+            if (msg.type === "ready") {
+              window.clearTimeout(timeout);
+              wsRef.current = ws;
+              wsChatIdRef.current = targetChatId;
+              finish(ws);
+              return;
+            }
+            if (msg.type === "pivot") {
+              ttsQueueRef.current?.stop();
+              ttsQueueRef.current = new StreamingTTSQueue({ ...voiceSettings, enabled: true });
+              wsActiveTurnIdRef.current = msg.newTurnId || null;
+              wsReplyRef.current = "";
+              wsHasSpokenRef.current = false;
+              setLastAssistantReply("");
+              return;
+            }
+            if (msg.type === "turn_start") {
+              if (msg.turnId && msg.turnId !== wsActiveTurnIdRef.current) return;
+              wsReplyRef.current = "";
+              wsHasSpokenRef.current = false;
+              return;
+            }
+            if (msg.type === "token") {
+              if (msg.turnId && msg.turnId !== wsActiveTurnIdRef.current) return;
+              const tok = msg.token || "";
+              wsReplyRef.current += tok;
+              setLastAssistantReply(wsReplyRef.current);
+              if (!wsHasSpokenRef.current && wsReplyRef.current.trim().length > 0) {
+                wsHasSpokenRef.current = true;
+                setStatus("speaking");
+                startAudioSimulation(0.9);
+              }
+              ttsQueueRef.current?.pushToken(tok);
+              return;
+            }
+            if (msg.type === "turn_end") {
+              if (msg.turnId && msg.turnId !== wsActiveTurnIdRef.current) return;
+              const finalReply = msg.fullText ?? wsReplyRef.current;
+              const userMsg = wsUserMsgRef.current;
+              if (userMsg && onTurnComplete) {
+                onTurnComplete(
+                  userMsg,
+                  { id: getRandomId(), role: "assistant", content: finalReply },
+                  targetChatId,
+                );
+              }
+              const finishWsTurn = () => {
+                inFlightRef.current = false;
+                wsActiveTurnIdRef.current = null;
+                stopAudioSimulation();
+                setTranscript("");
+                setInterimTranscript("");
+                if (!mutedRef.current) {
+                  setStatus("listening");
+                } else {
+                  setStatus("idle");
+                }
+              };
+              if (ttsQueueRef.current) {
+                ttsQueueRef.current.flush(finishWsTurn);
+              } else {
+                finishWsTurn();
+              }
+              return;
+            }
+            if (msg.type === "error") {
+              setError(msg.message || "Live call socket error.");
+              inFlightRef.current = false;
+              wsActiveTurnIdRef.current = null;
+              stopAudioSimulation();
+              setStatus("idle");
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        };
+
+        ws.onerror = () => {
+          window.clearTimeout(timeout);
+          finish(null);
+        };
+
+        ws.onclose = () => {
+          window.clearTimeout(timeout);
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+            wsChatIdRef.current = null;
+          }
+          finish(null);
+        };
+      });
+
+      wsConnectPromiseRef.current = promise;
+      return promise;
+    },
+    [aiName, onTurnComplete, provider, startAudioSimulation, stopAudioSimulation, userLocation, voiceSettings],
+  );
+
   // Dispatch speech to AI backend
   const sendSpeechToAi = useCallback(
     async (spokenPrompt: string) => {
       const prompt = spokenPrompt.trim();
-      if (!prompt || inFlightRef.current) return;
+      if (!prompt) return;
+      const isSocketInterjection =
+        mode === "call" && callEngine === "socket" && inFlightRef.current;
+      if (inFlightRef.current && !isSocketInterjection) return;
 
       lastPromptRef.current = prompt;
       inFlightRef.current = true;
@@ -281,6 +445,38 @@ export function useVoiceAssistant({
         inFlightRef.current = false;
         stopAudioSimulation();
         return;
+      }
+
+      if (mode === "call" && callEngine === "socket") {
+        const ws = await ensureCallSocket(targetChatId);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          const spokenAssistantText = ttsQueueRef.current?.getSpokenText() || "";
+          if (isSocketInterjection) {
+            ttsQueueRef.current?.stop();
+          }
+          ttsQueueRef.current = new StreamingTTSQueue({
+            ...voiceSettings,
+            enabled: true,
+          });
+          const turnId = getRandomId();
+          wsActiveTurnIdRef.current = turnId;
+          wsReplyRef.current = "";
+          wsHasSpokenRef.current = false;
+          wsUserMsgRef.current = {
+            id: getRandomId(),
+            role: "user",
+            content: prompt,
+          };
+          ws.send(
+            JSON.stringify({
+              type: isSocketInterjection ? "user_interjection" : "user_speech",
+              turnId,
+              text: prompt,
+              spokenAssistantText,
+            }),
+          );
+          return;
+        }
       }
 
       abortControllerRef.current?.abort();
@@ -447,7 +643,7 @@ export function useVoiceAssistant({
         }
       }
     },
-    [aiName, mode, onCreateChat, onTurnComplete, provider, soundEffectsEnabled, userLocation, voiceSettings, startAudioSimulation, stopAudioSimulation],
+    [aiName, callEngine, ensureCallSocket, mode, onCreateChat, onTurnComplete, provider, soundEffectsEnabled, userLocation, voiceSettings, startAudioSimulation, stopAudioSimulation],
   );
 
   // Start Speech Recognition
@@ -497,12 +693,14 @@ export function useVoiceAssistant({
             inFlightRef.current &&
             (finalChunk.trim().length >= 2 || interimChunk.trim().length >= 2)
           ) {
-            abortControllerRef.current?.abort();
-            abortControllerRef.current = null;
             ttsQueueRef.current?.stop();
-            inFlightRef.current = false;
             stopAudioSimulation();
             setStatus("listening");
+            if (callEngine !== "socket") {
+              abortControllerRef.current?.abort();
+              abortControllerRef.current = null;
+              inFlightRef.current = false;
+            }
           }
 
           if (finalChunk) {
@@ -572,7 +770,10 @@ export function useVoiceAssistant({
         },
         () => {
           // On speech recognition end: dispatch accumulated final OR latest interim speech (critical for mobile)
-          if (hasSpokenRef.current && !inFlightRef.current) {
+          if (
+            hasSpokenRef.current &&
+            (!inFlightRef.current || (mode === "call" && callEngine === "socket"))
+          ) {
             const fullText = [
               accumulatedSpeechRef.current.trim(),
               latestInterimRef.current,
@@ -613,7 +814,7 @@ export function useVoiceAssistant({
       setStatus("idle");
       stopAudioSimulation();
     }
-  }, [ensureMicMeter, mode, sendSpeechToAi, soundEffectsEnabled, startAudioSimulation, stopAudioSimulation]);
+  }, [callEngine, ensureMicMeter, mode, sendSpeechToAi, soundEffectsEnabled, startAudioSimulation, stopAudioSimulation]);
 
   const stopListening = useCallback(() => {
     if (silenceTimerRef.current) {
@@ -673,6 +874,17 @@ export function useVoiceAssistant({
       recognitionRef.current?.abort();
       ttsQueueRef.current?.stop();
       abortControllerRef.current?.abort();
+      if (wsRef.current) {
+        try {
+          if (wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: "end_call" }));
+          }
+          wsRef.current.close();
+        } catch {
+          // ignore
+        }
+        wsRef.current = null;
+      }
     };
   }, [stopMicMeter]);
 

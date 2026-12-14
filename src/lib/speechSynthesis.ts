@@ -145,12 +145,23 @@ export class StreamingTTSQueue {
   private stopped: boolean = false;
   private isFlushed: boolean = false;
   private onEndCallback: (() => void) | null = null;
+  private spokenChunks: string[] = [];
+  private currentChunk: string = "";
+  private currentChunkSpokenChars: number = 0;
 
   constructor(settings: VoiceSettings, onEnd?: () => void) {
     this.settings = settings;
     if (onEnd) {
       this.onEndCallback = onEnd;
     }
+  }
+
+  getSpokenText(): string {
+    const partial =
+      this.currentChunk && this.currentChunkSpokenChars > 0
+        ? this.currentChunk.slice(0, this.currentChunkSpokenChars)
+        : this.currentChunk;
+    return [...this.spokenChunks, partial].filter(Boolean).join(" ").trim();
   }
 
   updateSettings(settings: VoiceSettings): void {
@@ -253,6 +264,8 @@ export class StreamingTTSQueue {
 
     this.isPlaying = true;
     const textToSpeak = this.queue.shift()!;
+    this.currentChunk = textToSpeak;
+    this.currentChunkSpokenChars = 0;
     const utterance = new SpeechSynthesisUtterance(textToSpeak);
     const voices = getVoices();
 
@@ -271,14 +284,25 @@ export class StreamingTTSQueue {
 
     activeUtterances.add(utterance);
 
+    utterance.onboundary = (event) => {
+      if (typeof event.charIndex === "number" && event.charIndex > this.currentChunkSpokenChars) {
+        this.currentChunkSpokenChars = event.charIndex;
+      }
+    };
+
     utterance.onend = () => {
       activeUtterances.delete(utterance);
+      this.spokenChunks.push(textToSpeak);
+      this.currentChunk = "";
+      this.currentChunkSpokenChars = 0;
       if (!this.stopped) {
         this.playNext();
       }
     };
     utterance.onerror = () => {
       activeUtterances.delete(utterance);
+      this.currentChunk = "";
+      this.currentChunkSpokenChars = 0;
       if (!this.stopped) {
         this.playNext();
       }

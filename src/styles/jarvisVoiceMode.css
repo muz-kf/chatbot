@@ -1424,7 +1424,22 @@
    VOICE BUTTON THEME MATCHING (HEADER, SIDEBAR & UI)
    ========================================================================== */
 .header-voice-mode-btn,
-.header-call-mode-btn,
+.header-call-mode-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 30px;
+  padding: 0 !important;
+  border-radius: 9px !important;
+  color: var(--voice-btn-accent, #00f0ff) !important;
+  background: var(--voice-btn-bg, rgba(0, 240, 255, 0.08)) !important;
+  border: 1px solid var(--voice-btn-border, rgba(0, 240, 255, 0.35)) !important;
+  box-shadow: 0 0 12px var(--voice-btn-glow, rgba(0, 240, 255, 0.2)) !important;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
 .voice-mode-launch-btn,
 .call-mode-launch-btn {
   display: inline-flex !important;
@@ -2503,8 +2518,8 @@
 }
 
 .call-circle-btn {
-  width: 62px;
-  height: 62px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;

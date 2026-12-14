@@ -21,6 +21,7 @@ import {
   isThemeChoice,
   themeFonts,
   type AiProvider,
+  type CallEngine,
   type FontChoice,
   type ChatAttachment,
   type ChatSummary,
@@ -123,6 +124,14 @@ function App() {
     const saved = window.localStorage.getItem("chat-ai-provider");
     return saved === "openrouter" ? "openrouter" : "groq";
   });
+  const [callEngine, setCallEngine] = useState<CallEngine>(() => {
+    const saved = window.localStorage.getItem("chat-call-engine");
+    return saved === "socket" ? "socket" : "rest";
+  });
+  const handleCallEngineChange = (engine: CallEngine) => {
+    setCallEngine(engine);
+    window.localStorage.setItem("chat-call-engine", engine);
+  };
   const [defaultAiName, setDefaultAiName] = useState<string>(() => {
     return window.localStorage.getItem("chat-default-ai-name") || "DAZZ";
   });
@@ -1146,6 +1155,7 @@ function App() {
           provider={provider}
           voiceSettings={voiceSettings}
           theme={theme}
+          callEngine={callEngine}
           userLocation={userLocation}
           onExit={handleExitCallMode}
           onTurnComplete={(userMsg, assistantMsg, turnChatId) => {
@@ -1184,6 +1194,8 @@ function App() {
           onSendOnVoiceEndChange={handleSendOnVoiceEndChange}
           autoListenOnResponse={autoListenOnResponse}
           onAutoListenOnResponseChange={handleAutoListenOnResponseChange}
+          callEngine={callEngine}
+          onCallEngineChange={handleCallEngineChange}
           voiceSettings={voiceSettings}
           onVoiceSettingsChange={handleVoiceSettingsChange}
           user={user}

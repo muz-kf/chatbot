@@ -1,21 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Bluetooth,
-  Headphones,
   MessageSquareText,
   Mic,
   MicOff,
   PhoneOff,
   RotateCcw,
-  Volume2,
   X,
 } from "lucide-react";
 import { JarvisArcReactor } from "../voice/JarvisArcReactor";
 import { useVoiceAssistant, type VoiceAssistantStatus } from "../voice/useVoiceAssistant";
 import { playDeactivationChime, playJarvisStartupSweep } from "../voice/audioChime";
 import type { VoiceSettings } from "../../lib/speechSynthesis";
-import type { AiProvider, Message, UserLocation } from "../../types/chat";
+import type { AiProvider, CallEngine, Message, UserLocation } from "../../types/chat";
 
 export interface CallModeViewProps {
   chatId: string | null;
@@ -23,21 +20,12 @@ export interface CallModeViewProps {
   provider: AiProvider;
   voiceSettings: VoiceSettings;
   theme?: string;
+  callEngine?: CallEngine;
   userLocation?: UserLocation | null;
   onExit: () => void;
   onTurnComplete?: (userMsg: Message, assistantMsg: Message, chatId: string) => void;
   onCreateChat?: (firstMessage: string) => Promise<string>;
 }
-
-type AudioRoute = "speaker" | "handsfree" | "bluetooth";
-
-const AUDIO_ROUTES: AudioRoute[] = ["speaker", "handsfree", "bluetooth"];
-
-const AUDIO_ROUTE_META: Record<AudioRoute, { label: string }> = {
-  speaker: { label: "Speaker" },
-  handsfree: { label: "Handsfree" },
-  bluetooth: { label: "Bluetooth" },
-};
 
 function formatCallDuration(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -51,13 +39,13 @@ export function CallModeView({
   provider,
   voiceSettings,
   theme = "dazz",
+  callEngine = "rest",
   userLocation,
   onExit,
   onTurnComplete,
   onCreateChat,
 }: CallModeViewProps) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [audioRoute, setAudioRoute] = useState<AudioRoute>("speaker");
   const [showTranscript, setShowTranscript] = useState(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
 
@@ -85,6 +73,7 @@ export function CallModeView({
     userLocation,
     soundEffectsEnabled: false,
     mode: "call",
+    callEngine,
     onTurnComplete,
     onCreateChat,
   });
@@ -146,24 +135,6 @@ export function CallModeView({
     onExit();
   };
 
-  const handleCycleAudioRoute = async () => {
-    const nextIdx = (AUDIO_ROUTES.indexOf(audioRoute) + 1) % AUDIO_ROUTES.length;
-    const nextRoute = AUDIO_ROUTES[nextIdx];
-    setAudioRoute(nextRoute);
-
-    // Use browser audio output picker when available (e.g., Bluetooth / external headset)
-    const mediaDevices = navigator.mediaDevices as MediaDevices & {
-      selectAudioOutput?: () => Promise<MediaDeviceInfo>;
-    };
-    if ((nextRoute === "bluetooth" || nextRoute === "handsfree") && mediaDevices?.selectAudioOutput) {
-      try {
-        await mediaDevices.selectAudioOutput();
-      } catch {
-        // User dismissed or browser denied; keep visual route state
-      }
-    }
-  };
-
   const getStatusLabel = (s: VoiceAssistantStatus) => {
     if (micPermission === "denied") return "Mic blocked";
     if (micPermission === "unavailable") return "No mic found";
@@ -179,12 +150,6 @@ export function CallModeView({
       default:
         return "Connected";
     }
-  };
-
-  const renderAudioRouteIcon = () => {
-    if (audioRoute === "bluetooth") return <Bluetooth size={22} />;
-    if (audioRoute === "handsfree") return <Headphones size={22} />;
-    return <Volume2 size={22} />;
   };
 
   return (
@@ -204,6 +169,7 @@ export function CallModeView({
           <span className="call-live-dot" data-status={error ? "error" : muted ? "muted" : status} />
           <span className="call-provider-chip">
             {provider === "groq" ? "Groq Live" : "OpenRouter Live"}
+            {callEngine === "socket" ? " · WS" : ""}
           </span>
         </div>
         <h1 className="call-caller-name">{aiName}</h1>
@@ -310,22 +276,9 @@ export function CallModeView({
             aria-label={muted ? "Unmute microphone" : "Mute microphone"}
             title={muted ? "Unmute (M)" : "Mute (M)"}
           >
-            {muted ? <MicOff size={22} /> : <Mic size={22} />}
+            {muted ? <MicOff size={18} /> : <Mic size={18} />}
           </button>
           <span className="call-dock-label">{muted ? "Unmute" : "Mute"}</span>
-        </div>
-
-        <div className="call-dock-item">
-          <button
-            type="button"
-            className={`call-circle-btn ${audioRoute !== "speaker" ? "is-active-route" : ""}`}
-            onClick={() => void handleCycleAudioRoute()}
-            aria-label={`Audio output: ${AUDIO_ROUTE_META[audioRoute].label}. Tap to switch`}
-            title={`Audio output: ${AUDIO_ROUTE_META[audioRoute].label}`}
-          >
-            {renderAudioRouteIcon()}
-          </button>
-          <span className="call-dock-label">{AUDIO_ROUTE_META[audioRoute].label}</span>
         </div>
 
         <div className="call-dock-item">
@@ -337,7 +290,7 @@ export function CallModeView({
             aria-pressed={showTranscript}
             title={showTranscript ? "Hide live text" : "Show live text"}
           >
-            <MessageSquareText size={22} />
+            <MessageSquareText size={18} />
           </button>
           <span className="call-dock-label">Text</span>
         </div>
@@ -350,7 +303,7 @@ export function CallModeView({
             aria-label="End call"
             title="End call (Esc)"
           >
-            <PhoneOff size={22} />
+            <PhoneOff size={18} />
           </button>
           <span className="call-dock-label">End</span>
         </div>
