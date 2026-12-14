@@ -51,6 +51,8 @@ export function useVoiceAssistant({
   const audioSimTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const accumulatedSpeechRef = useRef("");
+  const latestInterimRef = useRef("");
+  const lastHeardTextRef = useRef("");
   const hasSpokenRef = useRef(false);
   const inFlightRef = useRef(false);
   const unmountedRef = useRef(false);
@@ -236,6 +238,8 @@ export function useVoiceAssistant({
       } else {
         // In call mode, keep recognition running for live barge-in, resetting current utterance buffer
         accumulatedSpeechRef.current = "";
+        latestInterimRef.current = "";
+        lastHeardTextRef.current = "";
         hasSpokenRef.current = false;
       }
 
@@ -457,6 +461,8 @@ export function useVoiceAssistant({
     }
 
     accumulatedSpeechRef.current = "";
+    latestInterimRef.current = "";
+    lastHeardTextRef.current = "";
     hasSpokenRef.current = false;
     setTranscript("");
     setInterimTranscript("");
@@ -498,10 +504,18 @@ export function useVoiceAssistant({
             setTranscript(accumulatedSpeechRef.current);
           }
 
+          latestInterimRef.current = interimChunk.trim();
           if (interimChunk) {
             hasSpokenRef.current = true;
           }
           setInterimTranscript(interimChunk);
+
+          const combinedNow = [
+            accumulatedSpeechRef.current.trim(),
+            latestInterimRef.current,
+          ]
+            .filter(Boolean)
+            .join(" ");
 
           // Fallback reactive pulse if WebAudio is suspended or hardware mic is locked by SpeechRecognition
           if (
@@ -517,19 +531,18 @@ export function useVoiceAssistant({
             );
           }
 
-          // Reset silence timer on incoming words
-          if (silenceTimerRef.current) {
-            clearTimeout(silenceTimerRef.current);
-            silenceTimerRef.current = null;
-          }
-
-          // Trigger dispatch after user pause (750ms in call mode, 1400ms in voice mode)
-          if (hasSpokenRef.current) {
+          // Only reset silence timer when new words actually arrive (prevents mobile duplicate-interim starvation)
+          if (combinedNow && combinedNow !== lastHeardTextRef.current) {
+            lastHeardTextRef.current = combinedNow;
+            if (silenceTimerRef.current) {
+              clearTimeout(silenceTimerRef.current);
+              silenceTimerRef.current = null;
+            }
             const silenceMs = mode === "call" ? 750 : 1400;
             silenceTimerRef.current = setTimeout(() => {
               const fullText = [
                 accumulatedSpeechRef.current.trim(),
-                interimChunk.trim(),
+                latestInterimRef.current,
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -549,12 +562,17 @@ export function useVoiceAssistant({
           stopAudioSimulation();
         },
         () => {
-          // On speech recognition end: if user spoke something, dispatch it
+          // On speech recognition end: dispatch accumulated final OR latest interim speech (critical for mobile)
           if (hasSpokenRef.current && !inFlightRef.current) {
-            const fullText = accumulatedSpeechRef.current.trim();
+            const fullText = [
+              accumulatedSpeechRef.current.trim(),
+              latestInterimRef.current,
+            ]
+              .filter(Boolean)
+              .join(" ");
             if (fullText) {
               void sendSpeechToAi(fullText);
-              return;
+              if (mode !== "call") return;
             }
           }
           if (mode === "call" && !unmountedRef.current && !mutedRef.current && !errorRef.current) {

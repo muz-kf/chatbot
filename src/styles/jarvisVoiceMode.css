@@ -2509,9 +2509,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--reactor-core-light, #ffffff);
   cursor: pointer;
   transition: transform 0.16s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -2553,17 +2553,6 @@
   font-size: 12px;
   font-weight: 600;
   opacity: 0.85;
-}
-
-:is(.call-screen-root):is(.theme-white, [data-theme="white"], .theme-skyblue, [data-theme="skyblue"], .theme-miracle, [data-theme="miracle"]) .call-circle-btn:not(.is-end-call) {
-  background: rgba(15, 23, 42, 0.08);
-  border-color: rgba(15, 23, 42, 0.18);
-  color: #0f172a;
-}
-
-:is(.call-screen-root):is(.theme-white, [data-theme="white"], .theme-skyblue, [data-theme="skyblue"], .theme-miracle, [data-theme="miracle"]) .call-caller-badge {
-  background: rgba(15, 23, 42, 0.06);
-  border-color: rgba(15, 23, 42, 0.14);
 }
 
 .call-transcript-drawer {
@@ -2611,10 +2600,4 @@
   text-align: center;
   font-size: 12px;
   opacity: 0.7;
-}
-
-:is(.call-screen-root):is(.theme-white, [data-theme="white"], .theme-skyblue, [data-theme="skyblue"], .theme-miracle, [data-theme="miracle"]) .call-transcript-drawer {
-  background: rgba(255, 255, 255, 0.84);
-  border-color: rgba(15, 23, 42, 0.14);
-  color: #0f172a;
 }
