@@ -2516,6 +2516,11 @@
   transition: transform 0.16s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
+.call-circle-btn svg {
+  color: inherit;
+  stroke: currentColor;
+}
+
 .call-circle-btn:hover {
   transform: translateY(-2px);
   background: rgba(255, 255, 255, 0.16);

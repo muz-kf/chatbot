@@ -112,13 +112,7 @@ export function CallModeView({
 
   useEffect(() => {
     playJarvisStartupSweep();
-    const timer = window.setTimeout(() => {
-      startListening();
-    }, 450);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
+    startListening();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

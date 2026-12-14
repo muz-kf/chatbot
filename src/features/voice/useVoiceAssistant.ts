@@ -89,6 +89,13 @@ export function useVoiceAssistant({
 
   const ensureMicMeter = useCallback(async () => {
     if (mode !== "call" || micStreamRef.current) return;
+    // On mobile browsers, getUserMedia and SpeechRecognition contend for the hardware mic.
+    // Let SpeechRecognition own the mic exclusively on mobile so transcripts are never starved.
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isMobile) {
+      setMicPermission("granted");
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setMicPermission("unavailable");
       return;
@@ -571,8 +578,9 @@ export function useVoiceAssistant({
               .filter(Boolean)
               .join(" ");
             if (fullText) {
+              recognitionRef.current = null;
               void sendSpeechToAi(fullText);
-              if (mode !== "call") return;
+              return;
             }
           }
           if (mode === "call" && !unmountedRef.current && !mutedRef.current && !errorRef.current) {

@@ -47,7 +47,10 @@ export function createSpeechRecognition(
   }
 
   const recognition = new Recognition();
-  recognition.continuous = true;
+  const isMobile =
+    typeof navigator !== "undefined" &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  recognition.continuous = !isMobile;
   recognition.interimResults = true;
   recognition.lang = navigator.language || "en-US";
   recognition.onresult = (event) => {
