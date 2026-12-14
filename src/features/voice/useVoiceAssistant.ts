@@ -475,10 +475,12 @@ export function useVoiceAssistant({
     setInterimTranscript("");
     setError("");
     errorRef.current = "";
-    setStatus("listening");
+    if (!inFlightRef.current) {
+      setStatus("listening");
+    }
     if (mode === "call") {
       void ensureMicMeter();
-    } else {
+    } else if (!inFlightRef.current) {
       startAudioSimulation(0.65);
     }
 
@@ -624,8 +626,10 @@ export function useVoiceAssistant({
       // ignore
     }
     recognitionRef.current = null;
-    stopAudioSimulation();
-    setStatus("idle");
+    if (!inFlightRef.current) {
+      stopAudioSimulation();
+      setStatus("idle");
+    }
   }, [stopAudioSimulation]);
 
   // Interrupt active speech / AI response and immediately listen to user
@@ -652,7 +656,6 @@ export function useVoiceAssistant({
       if (mode === "call") {
         stopMicMeter();
       }
-      ttsQueueRef.current?.stop();
     } else {
       startListening(true);
     }

@@ -181,8 +181,10 @@ def test_mobile_sidebar_toggle_hidden_and_call_ui_contracts() -> None:
     assert "micPermission" in hook_src
     assert "audioBands" in hook_src
     assert "voiceTone" in hook_src
-    # Ensure toggleMute updates mutedRef synchronously before startListening
+    # Ensure toggleMute updates mutedRef synchronously before startListening and never stops TTS playback
     assert "mutedRef.current = next;" in hook_src
+    toggle_mute_block = hook_src.split("const toggleMute = useCallback(() => {", 1)[1].split("}, [mode", 1)[0]
+    assert "ttsQueueRef.current?.stop()" not in toggle_mute_block
 
     call_view_src = (ROOT / "src/features/call/CallModeView.tsx").read_text(encoding="utf-8")
     assert "showTranscript" in call_view_src
