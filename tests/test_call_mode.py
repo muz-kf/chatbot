@@ -8,6 +8,8 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from starlette.websockets import WebSocketDisconnect
+
 import app.api.routes.chats as chats_route
 import app.services.chat_service as chat_service_module
 from app.api.dependencies import get_current_user_email
@@ -191,3 +193,107 @@ def test_mobile_sidebar_toggle_hidden_and_call_ui_contracts() -> None:
     assert "audioBands={muted ? undefined : audioBands}" in call_view_src
     assert "voiceTone={voiceTone}" in call_view_src
     assert "AUDIO_ROUTES" in call_view_src
+    assert "callEngine" in call_view_src
+
+    settings_src = (ROOT / "src/components/chat/SettingsDialog.tsx").read_text(encoding="utf-8")
+    assert "call-engine-select" in settings_src
+    assert 'value="socket"' in settings_src
+
+    tts_src = (ROOT / "src/lib/speechSynthesis.ts").read_text(encoding="utf-8")
+    assert "getSpokenText()" in tts_src
+
+
+def test_call_websocket_rejects_unauthenticated() -> None:
+    client = TestClient(app)
+    chat_id = str(uuid4())
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect(f"/api/chats/{chat_id}/call-ws"):
+            pass
+    assert exc_info.value.code == 4401
+
+
+def test_call_websocket_streams_and_pivots_on_interjection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chat_id = str(uuid4())
+    fake_chat = SimpleNamespace(
+        id=chat_id,
+        email="user@example.com",
+        messages=[],
+    )
+
+    class FakeQuery:
+        def filter(self, *args, **kwargs):
+            return self
+
+        def first(self):
+            return fake_chat
+
+    class FakeDb:
+        def get(self, model, key):
+            if key == "user@example.com":
+                return SimpleNamespace(email="user@example.com")
+            return None
+
+        def query(self, *args, **kwargs):
+            return FakeQuery()
+
+    recorded_turns: list[list[ChatMessage]] = []
+
+    async def fake_stream_chat_turn(**kwargs):
+        msgs = kwargs["current_messages"]
+        recorded_turns.append(msgs)
+        if len(recorded_turns) == 1:
+            yield json.dumps({"token": "Sure, "}) + "\n"
+            await asyncio.sleep(0.25)
+            yield json.dumps({"token": "never reached"}) + "\n"
+        else:
+            yield json.dumps({"token": "Got it, by car it takes 15 minutes."}) + "\n"
+
+    monkeypatch.setattr(chats_route, "authenticated_email", lambda ws: "user@example.com")
+    monkeypatch.setattr(chats_route.chat_service, "stream_chat_turn", fake_stream_chat_turn)
+    monkeypatch.setattr("app.services.call_session.SessionLocal", None)
+
+    app.dependency_overrides[get_db] = lambda: FakeDb()
+    try:
+        client = TestClient(app)
+        with client.websocket_connect(f"/api/chats/{chat_id}/call-ws") as ws:
+            ready = ws.receive_json()
+            assert ready == {"type": "ready", "chatId": chat_id}
+
+            ws.send_json({"type": "session_init", "provider": "groq", "aiName": "Jarvis"})
+            ws.send_json({"type": "user_speech", "turnId": "t1", "text": "distance to pot"})
+
+            assert ws.receive_json() == {"type": "turn_start", "turnId": "t1"}
+            assert ws.receive_json() == {"type": "token", "turnId": "t1", "token": "Sure, "}
+
+            ws.send_json(
+                {
+                    "type": "user_interjection",
+                    "turnId": "t2",
+                    "text": "sorry location feyt, by car",
+                    "spokenAssistantText": "Sure,",
+                }
+            )
+
+            frames = []
+            while True:
+                frame = ws.receive_json()
+                frames.append(frame)
+                if frame.get("type") == "turn_end" and frame.get("turnId") == "t2":
+                    break
+
+            assert any(f.get("type") == "pivot" and f.get("newTurnId") == "t2" for f in frames)
+            assert any(
+                f.get("type") == "token" and "15 minutes" in f.get("token", "")
+                for f in frames
+            )
+            # Second turn history includes spoken partial reply + live call notification
+            second_turn_contents = [m.content for m in recorded_turns[1]]
+            assert any("Sure, [interrupted]" in c for c in second_turn_contents)
+            assert any(
+                "User responded: \"sorry location feyt, by car\"" in c
+                for c in second_turn_contents
+            )
+    finally:
+        app.dependency_overrides.clear()

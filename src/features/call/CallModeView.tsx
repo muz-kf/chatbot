@@ -15,7 +15,7 @@ import { JarvisArcReactor } from "../voice/JarvisArcReactor";
 import { useVoiceAssistant, type VoiceAssistantStatus } from "../voice/useVoiceAssistant";
 import { playDeactivationChime, playJarvisStartupSweep } from "../voice/audioChime";
 import type { VoiceSettings } from "../../lib/speechSynthesis";
-import type { AiProvider, Message, UserLocation } from "../../types/chat";
+import type { AiProvider, CallEngine, Message, UserLocation } from "../../types/chat";
 
 export interface CallModeViewProps {
   chatId: string | null;
@@ -23,6 +23,7 @@ export interface CallModeViewProps {
   provider: AiProvider;
   voiceSettings: VoiceSettings;
   theme?: string;
+  callEngine?: CallEngine;
   userLocation?: UserLocation | null;
   onExit: () => void;
   onTurnComplete?: (userMsg: Message, assistantMsg: Message, chatId: string) => void;
@@ -51,6 +52,7 @@ export function CallModeView({
   provider,
   voiceSettings,
   theme = "dazz",
+  callEngine = "rest",
   userLocation,
   onExit,
   onTurnComplete,
@@ -85,6 +87,7 @@ export function CallModeView({
     userLocation,
     soundEffectsEnabled: false,
     mode: "call",
+    callEngine,
     onTurnComplete,
     onCreateChat,
   });
@@ -204,6 +207,7 @@ export function CallModeView({
           <span className="call-live-dot" data-status={error ? "error" : muted ? "muted" : status} />
           <span className="call-provider-chip">
             {provider === "groq" ? "Groq Live" : "OpenRouter Live"}
+            {callEngine === "socket" ? " · WS" : ""}
           </span>
         </div>
         <h1 className="call-caller-name">{aiName}</h1>

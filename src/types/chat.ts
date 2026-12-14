@@ -30,6 +30,8 @@ export type ChatSummary = {
   updatedAt: string;
 };
 
+export type CallEngine = "rest" | "socket";
+
 export type UserLocation = {
   latitude: number;
   longitude: number;

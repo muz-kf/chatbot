@@ -2,7 +2,7 @@ import json
 import logging
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,8 @@ from ...core.config import (
     OPENROUTER_MODEL,
     OPENROUTER_MULTIMODAL_MODEL,
 )
-from ...db.models import PublicChat
+from ...core.security import authenticated_email
+from ...db.models import PublicChat, User
 from ...db.session import SessionLocal, get_db
 from ...schemas.chat import (
     ChatCreatedResponse,
@@ -21,6 +22,7 @@ from ...schemas.chat import (
     ChatTurnRequest,
     CreateChatRequest,
 )
+from ...services.call_session import CallSession
 from ...services.chat_service import ChatService, to_openrouter_message
 from ..dependencies import get_current_user_email
 
@@ -171,3 +173,59 @@ async def create_call_turn(
     db: Session = Depends(get_db),
 ):
     return _run_chat_turn(chat_id, data, request, email, db, mode="call")
+
+
+@router.websocket("/{chat_id}/call-ws")
+async def call_websocket(
+    websocket: WebSocket,
+    chat_id: str,
+    db: Session = Depends(get_db),
+):
+    email = authenticated_email(websocket)  # type: ignore[arg-type]
+    if email is None or db.get(User, email) is None:
+        await websocket.close(code=4401, reason="Sign-in required.")
+        return
+
+    chat = (
+        db.query(PublicChat)
+        .filter(PublicChat.id == chat_id, PublicChat.email == email)
+        .first()
+    )
+    if not chat:
+        await websocket.close(code=4404, reason="Conversation not found.")
+        return
+
+    await websocket.accept()
+    session = CallSession(
+        websocket=websocket,
+        chat_id=chat_id,
+        email=email,
+        initial_history=list(chat.messages or []),
+        chat_service=chat_service,
+    )
+    await session.send_json({"type": "ready", "chatId": chat_id})
+
+    try:
+        while True:
+            payload = await websocket.receive_json()
+            if not isinstance(payload, dict):
+                continue
+            msg_type = payload.get("type")
+            if msg_type == "session_init":
+                session.configure(payload)
+            elif msg_type in ("user_speech", "user_interjection"):
+                text = str(payload.get("text") or "").strip()
+                turn_id = str(payload.get("turnId") or uuid4())
+                spoken_text = str(payload.get("spokenAssistantText") or "")
+                await session.handle_user_input(
+                    text=text,
+                    turn_id=turn_id,
+                    is_interjection=(msg_type == "user_interjection"),
+                    spoken_assistant_text=spoken_text,
+                )
+            elif msg_type == "end_call":
+                break
+    except WebSocketDisconnect:
+        pass
+    finally:
+        await session.close()
